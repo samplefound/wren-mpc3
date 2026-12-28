@@ -1,0 +1,4 @@
+vst/build/
+backups/
+__pycache__/
+dist/

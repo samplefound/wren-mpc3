@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Wren for MPC does not work the way the README says it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a bug you can make happen again, or a security problem. The details below are what make one possible to track down. Reports are read, and a reply isn't promised.
+  - type: input
+    id: model
+    attributes:
+      label: MPC model
+      placeholder: MPC Live III
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: MPC OS firmware version
+      placeholder: "3.11"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Wren version
+      description: The version in the release zip's name, or the commit if you built it yourself.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+      description: Step by step, from a new project if you can. Say which instrument Wren was playing and which pads and controls you used.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: And what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The plugin's log
+      description: |
+        Wren writes its log to `/tmp/render-vst.log` on the MPC. Reaching it takes SSH, which Akai's developer mode turns on, so skip this if you haven't used that. Copy the log off before the MPC is switched off, which may clear it:
+        `scp root@<mpc-ip>:/tmp/render-vst.log .`
+        Then attach the file here, or paste it between two lines of three backticks. If you can't reach it, or there is no log file, say so.
