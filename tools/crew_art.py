@@ -2,9 +2,10 @@
 tile and the Track Edit icon (Akai's SDK, docs/plugin-images.md), plus the name in the page's header.
 
 One file for both plugins, the same in each repository: Frank is two coils with a spark between them,
-Wren a fan of five keys. Settled 2026-12-28: the tile is the symbol and the name in the bright color
+Wren a singing bird. Settled 2026-12-28: the tile is the symbol and the name in the bright color
 on the dark ground, and the icon is one of Frank's coils, or Wren's whole symbol, in place of the
-arrow the SDK suggests. No other company's name goes on any of them.
+arrow the SDK suggests. No other company's name goes on any of them. The bird's rings are its drawing's own export;
+change it there, never here. Its eye and wing are holes, and it has a simpler drawing for small sizes.
 """
 import os
 
@@ -13,7 +14,8 @@ from PIL import Image, ImageDraw, ImageFont
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fonts")
 SS = 8                                     # supersampling
 
-# main color, dark ground, bright shape; then the symbol as closed shapes on a 100 x 100 grid
+# main color, dark ground, bright shape; then the symbol as closed shapes on a 100 x 100 grid,
+# and any holes in it, which are painted over in the color it stands on
 CREW = {
     "Frank": dict(main="#7c4d8a", dark="#2f1237", bright="#e39af8", icon=[1], shapes=[
             "50 25.3 | 49.1 35.4 | 65.6 13.4 | 50 19.8 | 50.9 9.7 | 34.4 30.8",
@@ -61,26 +63,45 @@ CREW = {
             "86.8 42.1 | 87.9 41.8 | 88.9 41.2 | 89.4 40.7 | 89.8 40.1 | 90.2 39 | 90.2 37.9 | 90.1 37.2 | 89.8 "
             "36.5 | 89.1 35.6 | 88.2 34.9 | 87.5 34.6 | 86.8 34.5 | 82 34.4 | 82 28.7 | 83.4 28 | 84.7 27 | 85.8 "
             "25.9 | 86.7 24.6 | 87.4 23.2 | 87.8 21.7 | 88 20.1"]),
-    "Wren": dict(main="#31469c", dark="#121d44", bright="#92adff", icon=None, shapes=[
-            "57.3 26.7 | 57.5 25.5 | 57.5 24.3 | 57.1 22.6 | 56.5 21.3 | 55.6 20.1 | 54.6 19.1 | 53.3 18.3 | 51.9"
-            " 17.8 | 50.5 17.5 | 49.3 17.6 | 47.8 17.9 | 46.5 18.4 | 45.2 19.2 | 44.2 20.3 | 43.4 21.5 | 42.8 "
-            "22.9 | 42.5 24.3 | 42.5 25.8 | 42.8 27.1 | 46.3 62.6 | 53.7 62.6 | 57.2 27.1",
-            "34.6 32.1 | 34.2 31.2 | 33.7 30.1 | 32.6 28.8 | 32.1 28.3 | 31.3 27.7 | 30 27 | 28.5 26.6 | 27.3 "
-            "26.5 | 25.9 26.7 | 24.5 27.1 | 23.4 27.6 | 22.2 28.5 | 21.2 29.6 | 20.5 30.9 | 20 32.3 | 19.8 33.5 |"
-            " 19.8 35 | 20.2 36.7 | 20.9 38 | 21.8 39.1 | 38.7 66.1 | 45.5 62.7 | 34.7 32.8",
-            "78.7 38.6 | 79.2 37.8 | 79.8 36.7 | 80.2 35 | 80.2 34.2 | 80.2 33.3 | 79.9 31.8 | 79.3 30.5 | 78.6 "
-            "29.4 | 77.6 28.4 | 76.4 27.5 | 75.3 27 | 73.9 26.6 | 72.4 26.5 | 71 26.7 | 69.6 27.2 | 68.5 27.8 | "
-            "67.4 28.8 | 66.3 30.1 | 65.7 31.4 | 65.3 32.8 | 54.5 62.7 | 61.3 66.1 | 78.2 39.1",
-            "88.4 59.8 | 89.5 59.2 | 90.7 58.3 | 91.6 57.2 | 92.4 55.9 | 92.8 54.7 | 93 53.3 | 92.9 51.8 | 92.6 "
-            "50.4 | 92.1 49.3 | 91.3 48 | 90.2 47 | 89.2 46.3 | 87.8 45.7 | 86.7 45.4 | 85.2 45.4 | 83.7 45.6 | "
-            "82.6 46 | 81.5 46.5 | 80.3 47.4 | 79.8 48 | 79.2 48.7 | 61.7 66.3 | 66.7 72.7 | 88 59.9",
-            "20.4 48.1 | 19.5 47.3 | 18.5 46.5 | 17.2 45.9 | 15.8 45.5 | 14.3 45.4 | 13.1 45.5 | 11.7 45.9 | 10.4"
-            " 46.6 | 9.4 47.3 | 8.4 48.4 | 7.8 49.5 | 7.3 50.9 | 7 52.3 | 7 53.5 | 7.3 55 | 7.9 56.3 | 8.5 57.4 |"
-            " 9.3 58.3 | 10.5 59.2 | 11.1 59.6 | 12 59.9 | 33.3 72.7 | 38.3 66.3 | 20.8 48.7",
-            "55.6 76.3 | 55.4 75.2 | 55 74.2 | 54.4 73.3 | 53.6 72.5 | 52.7 71.9 | 51.6 71.4 | 50.6 71.2 | 49.4 "
-            "71.2 | 48.4 71.4 | 47.3 71.9 | 46.4 72.5 | 45.6 73.3 | 45 74.2 | 44.6 75.2 | 44.4 76.3 | 44.4 77.4 |"
-            " 44.6 78.5 | 45 79.5 | 45.6 80.4 | 46.4 81.2 | 47.3 81.8 | 48.4 82.2 | 49.4 82.4 | 50.6 82.4 | 51.6 "
-            "82.2 | 52.7 81.8 | 53.6 81.2 | 54.4 80.4 | 55 79.5 | 55.4 78.5 | 55.6 77.4"]),
+    "Wren": dict(main="#31469c", dark="#121d44", bright="#92adff", icon=None,
+        shapes=["3 16.5 | 16.84 34.34 | 16.54 35.17 | 16 37.39 | 15.68 39.76 | 0 42.5 | 16.36 50.27 | 16.7 52.42 | 17"
+            ".65 56.53 | 18.86 60.34 | 20.33 63.84 | 22.05 67.03 | 24.02 69.92 | 26.25 72.5 | 28.73 74.78 | 31.47"
+            " 76.74 | 34.47 78.41 | 37.72 79.77 | 40 80.45 | 40 94 | 40.08 94.67 | 40.3 95.3 | 40.65 95.87 | 41.1"
+            "3 96.35 | 41.7 96.7 | 42.33 96.92 | 43 97 | 43.67 96.92 | 44.3 96.7 | 44.87 96.35 | 45.35 95.87 | 45"
+            ".7 95.3 | 45.92 94.67 | 46 94 | 46 81.67 | 49 82 | 52.77 81.88 | 54 81.75 | 54 94 | 54.08 94.67 | 54"
+            ".3 95.3 | 54.65 95.87 | 55.13 96.35 | 55.7 96.7 | 56.33 96.92 | 57 97 | 57.67 96.92 | 58.3 96.7 | 58"
+            ".87 96.35 | 59.35 95.87 | 59.7 95.3 | 59.92 94.67 | 60 94 | 60 80.84 | 63.04 80.04 | 66.12 78.94 | 6"
+            "9.02 77.59 | 71.75 76 | 74.31 74.16 | 76.69 72.08 | 78.9 69.76 | 80.93 67.18 | 82.8 64.37 | 84.48 61"
+            ".31 | 86 58 | 86.98 55.25 | 88.86 49.54 | 90.62 43.54 | 92.25 37.25 | 93.76 30.68 | 95.15 23.82 | 97"
+            ".2 11.92 | 97.24 10.96 | 97.12 10.12 | 96.84 9.41 | 96.63 9.1 | 96.1 8.57 | 95.41 8.16 | 85 4 | 83.9"
+            "2 3.82 | 83.42 3.8 | 82.53 3.92 | 81.75 4.25 | 81.1 4.78 | 80.57 5.52 | 80.16 6.45 | 80 7 | 78.53 14"
+            ".04 | 77.77 17.27 | 76.17 23.15 | 74.5 28.25 | 73.63 30.51 | 72.74 32.58 | 71.84 34.45 | 70.91 36.13"
+            " | 69.96 37.61 | 68.99 38.9 | 68 40 | 67.01 40.51 | 66.02 40.9 | 65.05 41.16 | 64.08 41.31 | 63.13 4"
+            "1.33 | 62.18 41.22 | 61.25 41 | 60.33 40.65 | 59.41 40.18 | 58.51 39.59 | 57.62 38.88 | 56.73 38.04 "
+            "| 55.86 37.08 | 55 36 | 53.68 33.94 | 52.31 32.06 | 50.87 30.35 | 49.37 28.82 | 47.81 27.45 | 46.18 "
+            "26.27 | 44.5 25.25 | 42.76 24.41 | 40.95 23.74 | 39.08 23.24 | 37.15 22.92 | 35.16 22.78 | 33.11 22."
+            "8 | 31 23 | 28.98 23.54 | 29 23.5"],
+        holes=["50.06 51.37 | 52.3 51.34 | 54.53 51.47 | 56.75 51.75 | 58.96 52.18 | 61.16 52.77 | 63.35 53.51 | 65."
+            "53 54.4 | 67.69 55.45 | 69.85 56.65 | 72 58 | 69.72 60.23 | 67.45 62.06 | 65.19 63.49 | 62.94 64.53 "
+            "| 60.7 65.17 | 58.47 65.41 | 56.25 65.25 | 54.04 64.69 | 51.84 63.74 | 49.65 62.39 | 47.47 60.64 | 4"
+            "5.31 58.49 | 43.15 55.94 | 41 53 | 43.28 52.36 | 45.55 51.88 | 47.81 51.55",
+            "28.7 35.57 | 29.57 34.7 | 30.61 34.04 | 31.78 33.64 | 33 33.5 | 34.22 33.64 | 35.39 34.04 | 36.43 34"
+            ".7 | 37.3 35.57 | 37.96 36.61 | 38.36 37.78 | 38.5 39 | 38.36 40.22 | 37.96 41.39 | 37.3 42.43 | 36."
+            "43 43.3 | 35.39 43.96 | 34.22 44.36 | 33 44.5 | 31.78 44.36 | 30.61 43.96 | 29.57 43.3 | 28.7 42.43 "
+            "| 28.04 41.39 | 27.64 40.22 | 27.5 39 | 27.64 37.78 | 28.04 36.61"],
+        small=dict(shapes=["25 44.66 | 6.25 53.75 | 27.33 60.78 | 27.7 61.96 | 29.08 65.31 | 30.71 68.34 | 32.58 71.05 | 34.69 7"
+            "3.44 | 37.04 75.51 | 39.64 77.26 | 42.47 78.7 | 43.75 79.16 | 43.75 93.75 | 50 93.75 | 50 80.76 | 52"
+            ".44 81.09 | 56.25 81.25 | 59.39 81.12 | 62.5 80.72 | 62.5 93.75 | 68.75 93.75 | 68.75 78.87 | 70.57 "
+            "78.06 | 73.01 76.66 | 75.31 75 | 77.47 73.09 | 79.5 70.92 | 81.38 68.49 | 83.12 65.82 | 84.72 62.88 "
+            "| 86.18 59.69 | 88.53 53.51 | 89.49 50.64 | 90.37 47.64 | 91.17 44.52 | 91.9 41.26 | 92.55 37.88 | 9"
+            "3.12 34.38 | 93.62 30.74 | 94.04 26.98 | 94.39 23.09 | 94.66 19.07 | 94.85 14.92 | 95 6.25 | 81.25 6"
+            ".25 | 80.97 9.73 | 80.3 16.1 | 79.51 21.72 | 78.59 26.56 | 78.09 28.7 | 77.55 30.64 | 76.98 32.4 | 7"
+            "6.37 33.96 | 75.74 35.33 | 75.07 36.51 | 74.38 37.5 | 73.57 38.3 | 72.76 38.93 | 71.94 39.38 | 71.11"
+            " 39.64 | 70.28 39.73 | 69.44 39.64 | 68.59 39.38 | 67.74 38.93 | 66.88 38.3 | 66.02 37.5 | 65.15 36."
+            "52 | 64.27 35.36 | 63.39 34.02 | 62.5 32.5 | 61.58 30.61 | 60.59 28.85 | 59.53 27.24 | 58.42 25.77 |"
+            " 57.24 24.43 | 55.99 23.24 | 54.69 22.19 | 53.32 21.28 | 51.88 20.5 | 50.38 19.87 | 48.82 19.38 | 47"
+            ".19 19.03 | 45.5 18.82 | 43.75 18.75 | 42 18.79 | 40.51 18.91 | 40.62 18.75 | 6.25 6.25 | 25 34.66"],
+            holes=["37.5 41.88 | 37.5 31.25 | 48.12 31.25 | 48.12 41.88"])),
 }
 
 
@@ -92,17 +113,20 @@ def points(shape):
     return [tuple(float(v) for v in p.split()) for p in shape.split("|")]
 
 
-def symbol(img, box, color, name, only=None):
+def symbol(img, box, color, name, ground, only=None, small=False):
     """Draw the symbol, or just the shapes numbered in only, inside box (x, y, w, h) in img's own
-    pixels: as large as fits, centered."""
-    shapes = [points(sh) for i, sh in enumerate(CREW[name]["shapes"]) if only is None or i in only]
+    pixels: as large as fits, centered. ground is the color its holes show. small takes the simpler
+    drawing, where the crew member has one."""
+    c = CREW[name].get("small", CREW[name]) if small else CREW[name]
+    shapes = [points(sh) for i, sh in enumerate(c["shapes"]) if only is None or i in only]
     xs, ys = [p[0] for sh in shapes for p in sh], [p[1] for sh in shapes for p in sh]
     x, y, w, h = box
     k = min(w / (max(xs) - min(xs)), h / (max(ys) - min(ys)))
     ox, oy = x + (w - k * (max(xs) + min(xs))) / 2, y + (h - k * (max(ys) + min(ys))) / 2
     d = ImageDraw.Draw(img)
-    for sh in shapes:
-        d.polygon([(ox + k * a, oy + k * b) for a, b in sh], fill=color)
+    for fill, rings in (color, shapes), (ground, [points(sh) for sh in c.get("holes", [])]):
+        for sh in rings:
+            d.polygon([(ox + k * a, oy + k * b) for a, b in sh], fill=fill)
 
 
 def soundsmode(name):
@@ -111,7 +135,7 @@ def soundsmode(name):
     img = Image.new("RGBA", (w, h), c["dark"])
     font, size, gap = oswald(48 * SS), 57 * SS, 19 * SS
     x = (w - size - gap - font.getlength(name)) / 2
-    symbol(img, (x, (h - size) / 2, size, size), c["bright"], name)
+    symbol(img, (x, (h - size) / 2, size, size), c["bright"], name, c["dark"])
     cap = -font.getbbox("H", anchor="ls")[1]
     ImageDraw.Draw(img).text((x + size + gap, (h + cap) / 2), name, font=font, fill=c["bright"], anchor="ls")
     mask = Image.new("L", (w, h), 0)
@@ -124,7 +148,7 @@ def trackedit(name):
     """64 x 64: the crew's own icon colors, the bright symbol on a dark circle, transparent outside."""
     c, n = CREW[name], 64 * SS
     img = Image.new("RGBA", (n, n), c["dark"])
-    symbol(img, (9 * SS, 9 * SS, 46 * SS, 46 * SS), c["bright"], name, c["icon"])
+    symbol(img, (9 * SS, 9 * SS, 46 * SS, 46 * SS), c["bright"], name, c["dark"], c["icon"])
     mask = Image.new("L", (n, n), 0)
     ImageDraw.Draw(mask).ellipse([0, 0, n - 1, n - 1], fill=255)
     img.putalpha(mask)
@@ -136,7 +160,7 @@ def header(img, name, x, cy, ink, ss):
     pixels, then the name alone."""
     c, t = CREW[name], 28 * ss
     ImageDraw.Draw(img).rectangle([x * ss, cy * ss - t // 2, x * ss + t - 1, cy * ss + t // 2 - 1], fill=c["dark"])
-    symbol(img, (x * ss + 4 * ss, cy * ss - 10 * ss, 20 * ss, 20 * ss), c["bright"], name)
+    symbol(img, (x * ss + 4 * ss, cy * ss - 10 * ss, 20 * ss, 20 * ss), c["bright"], name, c["dark"], small=True)
     font = oswald(27 * ss)
     cap = -font.getbbox("H", anchor="ls")[1]
     ImageDraw.Draw(img).text(((x + 40) * ss, cy * ss + cap / 2), name, font=font, fill=ink, anchor="ls")

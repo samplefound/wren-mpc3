@@ -17,6 +17,8 @@ Two things here were new in 0.1 and proved on the device then:
 Since 0.7 the header holds the SUS, COLOR and FLIP cells (Render versions): each a filmstrip of its
 looks bound to a parameter the plugin sets, as a bird is, under a clear Button like Learn's that
 takes the tap.
+Since 1.1 there is a second tab, Arp: the same header, rows and birds, with the arp in the right column.
+Two tabs in one page file were proved on the One+ by Generate 1.1.2's lane test, 2026-11-12.
 
 MPC finds a page by its folder's name, "<vendor> - VST - <plugin name>", which is the plugin's own folder.
 The page format's own keys are Akai's and British (colour, focussed, horizontallyCentred), and must
@@ -27,15 +29,16 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from layout import (BIRD_H, BIRD_W, CELL_FRAMES, CELL_H, CELL_W, CHORD_EM, CLASSES, DIALS, FAMILIES, KNOB_FRAMES, LEARN_BTN,  # noqa: E402
-                    LEARN_FRAMES, LEARN_STATUS, NAME_BOX, P_CELL0, P_CLASS0, P_FAM0, P_LEARN, P_MAPROOT, P_VOICE0, PAD_H,
-                    PAD_W, QLINK_BANKS, READOUT_EM, READOUTS, STATUS_EM, W, H, bird_box, cell_box, dial_box, pad_box, strip_name)
+from layout import (ARP_DIALS, ARP_QLINK_BANKS, BIRD_H, BIRD_W, CELL_FRAMES, CELL_H, CELL_W, CHORD_EM, CLASSES, DIALS, FAMILIES, HOLD_BTN,  # noqa: E402
+                    LEARN_BTN, LEARN_FRAMES, LEARN_STATUS, NAME_BOX, P_CELL0, P_CLASS0, P_FAM0, P_HOLD, P_LEARN, P_MAPROOT,
+                    P_VOICE0, PAD_H, PAD_W, QLINK_BANKS, READOUT_EM, READOUTS, STATUS_EM, W, H, bird_box, cell_box, dial_box,
+                    knob_frames, pad_box, strip_name)
 from neon import GROUND, INK, live  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "vst", "build", "skin", "Sample Found - VST - Wren")
 STOCK = "/usr/share/Akai/Content/Synths"
-VERSION = "1.0.0.0"
+VERSION = "1.1.0.0"
 
 
 def argb(hex_rgb):
@@ -103,7 +106,7 @@ def dial_component(dial):
     size, (_, wy, _, wh) = dial["size"], dial["well"]
     return component(dial_key(dial), [
         focus_frame(w, h, outline=False),
-        filmstrip(strip_name(dial), KNOB_FRAMES, (dial["cx"] - size // 2 - x, 0, size, size)),
+        filmstrip(strip_name(dial), knob_frames(dial), (dial["cx"] - size // 2 - x, 0, size, size)),
         value_label((0, wy - top, w, wh), dial["em"]),
     ], actions=[QLINK_ON_TOUCH])
 
@@ -169,7 +172,17 @@ def tap_component():
     ])
 
 
-# Whether a tap on SUS, COLOR or FLIP takes the screen's focus. The main wheel turns whatever has it, so with
+def hold_component():
+    """Since 1.1, the arp's Hold: on until tapped again, so its two pictures are its two states."""
+    _, _, w, h = HOLD_BTN
+    return component("sfHold", [
+        part("", "Button", {"version": 2, "onImage": "hold_on.png", "offImage": "hold_off.png",
+                            "buttonId": 1, "numButtonsInGroup": 1, "handleName": "Data", "gestureBehaviour": "Instant"},
+             (0, 0, w, h)),
+    ])
+
+
+# Whether a tap on SUS, COLOR or FLIP, or since 1.1 on Hold, takes the screen's focus. The main wheel turns whatever has it, so with
 # "Yes" (0.7 to 0.8) a tap took the wheel off the pad being voiced, which Worn PK found unintuitive on the Live III
 # (2026-12-28). If an MPC then ignores the taps, put "Yes" back: nothing else changes with it.
 TAP_FOCUS = "No"
@@ -184,32 +197,36 @@ def placed(name, kind, param, box, focus="Yes"):
 def page():
     _, _, sw, sh = LEARN_STATUS
     _, _, (_, _, rw, rh) = READOUTS[0]
-    defs = list({dial_key(dl): dial_component(dl) for dl in DIALS}.values()) + [pad_component(), learn_look(), learn_component(),
+    defs = list({dial_key(dl): dial_component(dl) for dl in DIALS + ARP_DIALS}.values()) + [pad_component(), learn_look(), learn_component(), hold_component(),
             text_component("sfStatus", sw, sh, STATUS_EM), text_component("sfReadout", rw, rh, READOUT_EM, "left")] + \
         [cell_component(k) for k in range(3)] + [tap_component()] + [bird_component(p) for p in range(16)]
-    parts = []
+    left, right, arp = [], [], []   # what both tabs share, then each tab's right column
     # since 0.7, the version cells in the header: each look first, then its tap on top of it, which takes the touch
     for k in range(3):
-        parts.append(placed("%sCell" % FAMILIES[k].title(), cell_key(k), P_CELL0 + k, cell_box(k), focus="No"))
+        left.append(placed("%sCell" % FAMILIES[k].title(), cell_key(k), P_CELL0 + k, cell_box(k), focus="No"))
     for k in range(3):
-        parts.append(placed(FAMILIES[k].title(), "sfCellTap", P_FAM0 + k, cell_box(k), focus=TAP_FOCUS))
+        left.append(placed(FAMILIES[k].title(), "sfCellTap", P_FAM0 + k, cell_box(k), focus=TAP_FOCUS))
     for dl in DIALS:
-        parts.append(placed("P%d" % dl["param"], dial_key(dl), dl["param"], dial_box(dl)))
-    parts.append(placed("LearnLook", "sfLearnLook", P_MAPROOT, LEARN_BTN, focus="No"))
-    parts.append(placed("Learn", "sfLearn", P_LEARN, LEARN_BTN))
-    parts.append(placed("LearnStatus", "sfStatus", P_LEARN, LEARN_STATUS, focus="No"))
+        (left if dl in DIALS[:4] else right).append(placed("P%d" % dl["param"], dial_key(dl), dl["param"], dial_box(dl)))
+    for dl in ARP_DIALS:
+        arp.append(placed("P%d" % dl["param"], dial_key(dl), dl["param"], dial_box(dl)))
+    arp.append(placed("Hold", "sfHold", P_HOLD, HOLD_BTN, focus=TAP_FOCUS))
+    right.append(placed("LearnLook", "sfLearnLook", P_MAPROOT, LEARN_BTN, focus="No"))
+    right.append(placed("Learn", "sfLearn", P_LEARN, LEARN_BTN))
+    right.append(placed("LearnStatus", "sfStatus", P_LEARN, LEARN_STATUS, focus="No"))
     for param, label, box in READOUTS:
-        parts.append(placed(label.title(), "sfReadout", param, box, focus="No"))
+        right.append(placed(label.title(), "sfReadout", param, box, focus="No"))
     # birds first, so each pad's own component sits on top of its bird and takes the touch
     for p in range(16):
-        parts.append(placed("Bird%d" % (p + 1), bird_key(p), P_CLASS0 + p, bird_box(p), focus="No"))
+        left.append(placed("Bird%d" % (p + 1), bird_key(p), P_CLASS0 + p, bird_box(p), focus="No"))
     for p in range(16):
-        parts.append(placed("Pad%d" % (p + 1), "sfPad", P_VOICE0 + p, pad_box(p)))
-    bg = {"version": 1, "colour": argb(GROUND), "image": "bg.png"}
-    defs.append({"key": "Wren", "value": {"version": 4, "actions": [],
-                                            "backgroundData": {"version": 1, "focussed": bg, "unfocussed": bg},
-                                            "ignoreMousePresses": False, "disableCoarseDataWheel": False, "repeats": 1,
-                                            "hideQLinkBounds": False, "componentsData": parts}})
+        left.append(placed("Pad%d" % (p + 1), "sfPad", P_VOICE0 + p, pad_box(p)))
+    for key, image, column in ("Wren", "bg.png", right), ("WrenArp", "bg_arp.png", arp):
+        bg = {"version": 1, "colour": argb(GROUND), "image": image}
+        defs.append({"key": key, "value": {"version": 4, "actions": [],
+                                           "backgroundData": {"version": 1, "focussed": bg, "unfocussed": bg},
+                                           "ignoreMousePresses": False, "disableCoarseDataWheel": False, "repeats": 1,
+                                           "hideQLinkBounds": False, "componentsData": left + column}})
     return {"pageData": {
         "version": 1,
         "componentDefinitions": {
@@ -217,21 +234,27 @@ def page():
             "importFiles": [STOCK + "/Generic/Generic Knob Overlay.json", STOCK + "/Generic/Generic Menu Overlay.json"],
             "localComponentDefinitions": defs},
         "info": {"version": 1, "type": "CompleteDescription"},
-        "tabs": [{"version": 3, "tabName": "Wren", "fnKeyIndex": 0, "fnKeySubIndex": 0,
-                  "qlinkBoundsData": ["%d %d %d %d" % box for box, _ in QLINK_BANKS],
-                  "componentName": "Wren", "initialSize": "0 0 %d %d" % (W, H), "scale": 1.0}]}}
+        "tabs": [{"version": 3, "tabName": name, "fnKeyIndex": k, "fnKeySubIndex": 0,
+                  "qlinkBoundsData": ["%d %d %d %d" % box for box, _ in banks],
+                  "componentName": key, "initialSize": "0 0 %d %d" % (W, H), "scale": 1.0}
+                 for k, (name, key, banks) in enumerate([("Wren", "Wren", QLINK_BANKS), ("Arp", "WrenArp", ARP_QLINK_BANKS)])]}}
 
 
-def qlinks():
+def qlink_grid(banks):
     """Bank b is column b + 1 of MPC's 4 x 4 grid, which counts from the bottom row up, so its
     Q-Links top to bottom are 13, 9, 5, 1 for the first column, 14, 10, 6, 2 for the second."""
     grid = {"Q-Link %d" % n: -1 for n in range(1, 17)}
-    for b, (_, params) in enumerate(QLINK_BANKS):
+    for b, (_, params) in enumerate(banks):
         for row, p in enumerate(params):
             grid["Q-Link %d" % (13 + b - 4 * row)] = p
+    return grid
+
+
+def qlinks():
     return {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},
             "Screen Mode Q-Links": {"version": 4, "map": [
-                {"Tab": 1, "SubTab": 1, "Bank Direction": "Column", "Q-Links": grid}]},
+                {"Tab": t + 1, "SubTab": 1, "Bank Direction": "Column", "Q-Links": qlink_grid(banks)}
+                for t, banks in enumerate((QLINK_BANKS, ARP_QLINK_BANKS))]},
             "Program Mode Q-Links": {"Q-Link %d" % n: -1 for n in range(1, 17)}}
 
 

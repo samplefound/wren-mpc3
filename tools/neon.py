@@ -169,11 +169,12 @@ def knob_strip(size, frames, color):
     return out
 
 
-def crew_symbol(d, name, x, y, size, color):
-    """The crew symbol on its whole 100 x 100 grid, size pixels wide."""
-    for shape in CREW[name]["shapes"]:
-        d.polygon([(s(x) + float(a) * size * SS / 100, s(y) + float(b) * size * SS / 100)
-                   for a, b in (p.split() for p in shape.split("|"))], fill=color)
+def crew_symbol(d, name, x, y, size, color, ground):
+    """The crew symbol on its whole 100 x 100 grid, size pixels wide, its holes in the ground's color."""
+    for fill, shapes in (color, CREW[name]["shapes"]), (ground, CREW[name].get("holes", [])):
+        for shape in shapes:
+            d.polygon([(s(x) + float(a) * size * SS / 100, s(y) + float(b) * size * SS / 100)
+                       for a, b in (p.split() for p in shape.split("|"))], fill=fill)
 
 
 def header(d, name, line, line_x):
@@ -181,7 +182,7 @@ def header(d, name, line, line_x):
     rect(d, (0, 0, 1280, 52), LIT)
     rect(d, (0, 52, 1280, 1), LINE)
     rect(d, (0, 0, 52, 52), CREW[name]["dark"])
-    crew_symbol(d, name, 8, 8, 36, CREW[name]["bright"])
+    crew_symbol(d, name, 8, 8, 36, CREW[name]["bright"], CREW[name]["dark"])
     text(d, (68, 0, 100, 52), name, oswald(32), INK)
     label(d, (line_x, 1, 330, 52), line, 15, INK_2)
     text(d, (1040, 0, 176, 52), "Sample Found", oswald(23), INK, "r")

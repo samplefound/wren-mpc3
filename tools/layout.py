@@ -4,7 +4,8 @@ One file, read by both tools/make_art.py (which draws the background, the knobs,
 cells) and tools/make_skin.py (which tells MPC where the live controls go), so the printed artwork
 and the controls on top of it cannot drift apart. Since 1.0 the page is mockup C, "Neon with the
 characters" (Worn PK, 2026-12-28; mockups/plugin-pages/, make/pages.py wren()), and the
-numbers here are that mockup's. What the controls are has not changed since 0.7.
+numbers here are that mockup's. Since 1.1 there are two tabs: the second has the same header, rows and
+birds, with the arp in the right column (Worn PK's pick, 2026-12-28; mpc-dev, mockups/wren-arp/, b()).
 """
 from neon import BLUE, GREEN, INK, ORANGE, PLUM, RED, TEAL
 
@@ -77,6 +78,8 @@ BANKS = [
 VALUE_EM, ROW_VALUE_EM = 17, 18
 ROW_KNOB, BANK_KNOB = 64, 68
 KNOB_FRAMES = 127                          # as Akai's own knobs have
+ARP_KNOB, ARP_KNOB_FRAMES = 100, 101       # its strip stays under 10,160 px, the tallest an MPC has drawn (Frank's 1.6)
+ARP_VALUE_EM = 16                          # "As Played Reverse" fits a column at 16, not at 17
 
 # Every dial: VST parameter, knob size and center, and its live value's box (x, y, w, h) and size.
 DIALS = [dict(param=r, size=ROW_KNOB, cx=68, cy=ROW_Y[r] + 45, well=(2, ROW_Y[r] + 88, 132, 32), em=ROW_VALUE_EM) for r in range(4)]
@@ -87,6 +90,19 @@ for _, y, ctls in BANKS:
             x = BANK_X0 + k * COL
             DIALS.append(dict(param=ctl[0], size=BANK_KNOB, cx=x + COL // 2, cy=y + 93, well=(x, y + 132, COL, 34), em=VALUE_EM))
             LABELS.append((ctl[1], (x, y + 34, COL, 22)))
+
+# The Arp tab: its four dials in the banks' columns, then Hold, a button on no Q-Link bank.
+P_ARP, P_RATE, P_OCTS, P_GATE, P_HOLD = 72, 73, 74, 75, 76
+ARP_Y, ARP_DIALS, ARP_LABELS = 53, [], []
+for k, (param, words) in enumerate([(P_ARP, "PATTERN"), (P_RATE, "RATE"), (P_OCTS, "OCTAVES"), (P_GATE, "GATE")]):
+    x = BANK_X0 + k * COL
+    ARP_DIALS.append(dict(param=param, size=ARP_KNOB, cx=x + COL // 2, cy=ARP_Y + 130, well=(x, ARP_Y + 196, COL, 34), em=ARP_VALUE_EM))
+    ARP_LABELS.append((words, (x, ARP_Y + 44, COL, 22)))
+HOLD_BTN = (BANK_X0 + 12, ARP_Y + 284, 496, 90)
+HOLD_LINE, HOLD_LINE_BOX = "Hold keeps a chord playing after you let go.", (BANK_X0 + 12, ARP_Y + 392, 496, 22)
+
+def knob_frames(dial):
+    return ARP_KNOB_FRAMES if dial["size"] == ARP_KNOB else KNOB_FRAMES
 
 def dial_box(dial):
     """The live control: from the knob's top to the value box's foot, as wide as the box."""
@@ -102,8 +118,8 @@ def strip_name(dial):
 # tap then the main wheel steps it) and each pad's chord class (the bird's color, set by the plugin).
 P_VOICE0, P_CLASS0 = 15, 31
 P_SCALE, P_KEY, P_OCT, P_LEARN, P_MAPROOT = 12, 13, 14, 47, 48
-# since 0.7, after 0.6's fifty: each pad's version (saved, never on the page), the cells' taps and their looks
-P_VER0, P_FAM0, P_CELL0, NPARAMS = 50, 66, 69, 72
+# since 0.7, after 0.6's fifty, and before 1.1's arp: each pad's version (saved, never on the page), the cells' taps and their looks
+P_VER0, P_FAM0, P_CELL0, NPARAMS = 50, 66, 69, 77
 
 # The Key section: Learn, its progress under it, and Key, Scale and Bank, read-outs Learn fills in
 # (Worn PK's pick, 2026-11-22), Bank showing the note pad 1 sends on the bank the pads are read from.
@@ -121,3 +137,5 @@ READOUT_LABEL_X = 924
 # reached by touch. The Key bank holds Octave alone: Key and Scale are read-outs and Learn a button.
 QLINK_BANKS = [((4, 58, 128, 524), [0, 1, 2, 3])] + [
     ((764, y + 4, 512, 170), [c[0] for c in ctls if c]) for _, y, ctls in BANKS]
+# The Arp tab's: the rows first, as on the first tab, then the arp.
+ARP_QLINK_BANKS = [QLINK_BANKS[0], ((764, ARP_Y + 34, 512, 220), [dl["param"] for dl in ARP_DIALS])]

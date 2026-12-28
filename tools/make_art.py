@@ -6,8 +6,9 @@
 Since 1.0 the page is mockup C, "Neon with the characters": each pad is a bird on a wire, colored by
 the kind of chord. This draws the background (everything printed: header, wires, pad numbers, labels,
 rules, footer), the knobs' filmstrips, a bird filmstrip per pad with a frame per chord class, the
-SUS, COLOR and FLIP cells' filmstrips, and Learn. What it shares with Frank's page is tools/neon.py,
-and the Sounds mode tile and Track Edit icon in Plugin Skins/browser_images/ are tools/crew_art.py's.
+SUS, COLOR and FLIP cells' filmstrips, Learn, and since 1.1 the Arp tab's background and Hold. What it
+shares with Frank's page is tools/neon.py, and the Sounds mode tile and Track Edit icon in Plugin
+Skins/browser_images/ are tools/crew_art.py's.
 Positions come from tools/layout.py, shared with the page definition. Shapes are drawn at SS times
 size and scaled down for antialiasing.
 """
@@ -93,7 +94,41 @@ def draw_cell(d, ox, k, frame):
         rect(d, (ox + 90 + q * 16, 20, 12, 12), fill=ON if on and q == step else None, outline=LINE if state == "idle" else ink, width=2)
 
 
-def background():
+def section(d, name, y):
+    rect(d, (BANK_X0 + 1, y, W - BANK_X0 - 1, 28), LIT)
+    text(d, (BANK_X0 + 14, y, 300, 28), name, oswald(18), INK)
+    rect(d, (BANK_X0, y + 28, W - BANK_X0, 1), HAIR)
+
+
+def banks(d):
+    """The first tab's right column: Chords, Play and Key."""
+    for i, (name, y, ctls) in enumerate(BANKS):
+        if i:
+            rect(d, (BANK_X0, y - 1, W - BANK_X0, 1), LINE)
+        section(d, name, y)
+        for k, ctl in enumerate(ctls):
+            if k and ctl:
+                rect(d, (BANK_X0 + k * COL, y + 29, 1, 149), HAIR)
+    for words, box in LABELS:
+        label(d, box, words, 15, INK_2, "m")
+    for i, (_, words, (_, y, _, h)) in enumerate(READOUTS):
+        label(d, (READOUT_LABEL_X, y, 60, h), words, 15, INK_2)
+        if i:
+            rect(d, (READOUT_LABEL_X, y - 3, 226, 1), HAIR)
+
+
+def arp(d):
+    """The Arp tab's right column. Hold is a button of its own (hold_button)."""
+    section(d, "Arp", ARP_Y)
+    for k in range(1, 4):
+        rect(d, (BANK_X0 + k * COL, ARP_Y + 29, 1, 230), HAIR)
+    rect(d, (BANK_X0, ARP_Y + 259, W - BANK_X0, 1), LINE)
+    for words, box in ARP_LABELS + [(HOLD_LINE, HOLD_LINE_BOX)]:
+        label(d, box, words, 15, INK_2, "m")
+
+
+def background(column):
+    """A tab's background: all of it the same but the right column, which column draws."""
     img = Image.new("RGB", (W * SS, H * SS), GROUND)
     d = ImageDraw.Draw(img)
     header(d, "Wren", HEADER_LINE, HEADER_LINE_X)
@@ -115,21 +150,7 @@ def background():
         label(d, (x + 10, y + 4, 50, 22), "A%02d" % (p + 1), 15, INK_2)
 
     rect(d, (BANK_X0, 52, 1, 536), LINE)
-    for i, (name, y, ctls) in enumerate(BANKS):
-        if i:
-            rect(d, (BANK_X0, y - 1, W - BANK_X0, 1), LINE)
-        rect(d, (BANK_X0 + 1, y, W - BANK_X0 - 1, 28), LIT)
-        text(d, (BANK_X0 + 14, y, 300, 28), name, oswald(18), INK)
-        rect(d, (BANK_X0, y + 28, W - BANK_X0, 1), HAIR)
-        for k, ctl in enumerate(ctls):
-            if k and ctl:
-                rect(d, (BANK_X0 + k * COL, y + 29, 1, 149), HAIR)
-    for words, box in LABELS:
-        label(d, box, words, 15, INK_2, "m")
-    for i, (_, words, (_, y, _, h)) in enumerate(READOUTS):
-        label(d, (READOUT_LABEL_X, y, 60, h), words, 15, INK_2)
-        if i:
-            rect(d, (READOUT_LABEL_X, y - 3, 226, 1), HAIR)
+    column(d)
     return img.resize((W, H), Image.LANCZOS)
 
 
@@ -142,6 +163,15 @@ def learn_button(look):
     if look == "learned":
         rect(d, (0, 0, w, h), outline=ACCENT, width=2)
     text(d, (0, 0, w, h), "Learning" if look == "on" else "Learn", oswald(28), ACCENT if look == "learned" else ON, "m")
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def hold_button(on):
+    _, _, w, h = HOLD_BTN
+    img = Image.new("RGB", (w * SS, h * SS), ACCENT if on else GROUND)
+    d = ImageDraw.Draw(img)
+    rect(d, (0, 0, w, h), outline=ACCENT, width=2)
+    text(d, (0, 0, w, h), "Hold", oswald(34), ON if on else ACCENT, "m")
     return img.resize((w, h), Image.LANCZOS)
 
 
@@ -167,13 +197,14 @@ def cell_strip(k):
 
 def main():
     os.makedirs(os.path.join(OUT, "browser_images"), exist_ok=True)   # lower case, exact: MPC's file system is case-sensitive
-    art = {"bg.png": background(), "browser_images/soundsmode.png": soundsmode("Wren"), "browser_images/trackedit.png": trackedit("Wren"),
+    art = {"bg.png": background(banks), "bg_arp.png": background(arp), "hold_on.png": hold_button(True), "hold_off.png": hold_button(False),
+           "browser_images/soundsmode.png": soundsmode("Wren"), "browser_images/trackedit.png": trackedit("Wren"),
            "learn.png": learn_strip(), "learn_on.png": learn_button("on"),
            "learn_tap.png": Image.new("RGBA", LEARN_BTN[2:], (0, 0, 0, 0)), "cell_tap.png": Image.new("RGBA", (CELL_W, CELL_H), (0, 0, 0, 0))}
     for k, fam in enumerate(FAMILIES):
         art["cell_%s.png" % fam.lower()] = cell_strip(k)
-    for dial in {strip_name(dl): dl for dl in DIALS}.values():
-        art[strip_name(dial)] = knob_strip(dial["size"], KNOB_FRAMES, ACCENT)
+    for dial in {strip_name(dl): dl for dl in DIALS + ARP_DIALS}.values():
+        art[strip_name(dial)] = knob_strip(dial["size"], knob_frames(dial), ACCENT)
     for p in range(16):
         art["bird_%02d.png" % (p + 1)] = bird_strip(p)
     total = 0

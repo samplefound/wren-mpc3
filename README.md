@@ -2,7 +2,7 @@
 
 Finds a voice for every chord.
 
-Sample Found's [Wren](https://samplefound.com/wren) chord generator, running inside an MPC as a plugin. Its sixteen pads hold four chord progressions, one to a row, and pressing a pad on Wren's track plays that pad's chord on any keygroup or plugin instrument on the MPC. The chords come from the web app's own engine, ported to C and checked against the web app chord for chord: seven genres, nine scales, triads to ninths, slash-chord basses and voice-leading. Wren makes no sound itself. It plays whatever instrument you point it at, with a strum and a humanize of its own.
+Sample Found's [Wren](https://samplefound.com/wren) chord generator, running inside an MPC as a plugin. Its sixteen pads hold four chord progressions, one to a row, and pressing a pad on Wren's track plays that pad's chord on any keygroup or plugin instrument on the MPC. The chords come from the web app's own engine, ported to C and checked against the web app chord for chord: seven genres, nine scales, triads to ninths, slash-chord basses and voice-leading. An arp on the page's second tab plays a chord's notes in turn. Wren makes no sound itself. It plays whatever instrument you point it at, with a strum and a humanize of its own.
 
 It runs on a stock MPC with MPC OS 3.10.1 or later: switch on two preferences and copy one folder.
 
@@ -54,7 +54,7 @@ A pad sends a note, and which note depends on MPC's **Pad Perform**, one setting
 
 A note outside the layout, such as a black key in a major key, plays nothing.
 
-Each pad on the page shows its chord's name under a bird on a wire, and the bird's color is the kind of chord: red for major, light blue for minor, purple for dominant, orange for sus, green for augmented. Before you Learn, the wires are empty. **Tap a pad on the screen and turn the main wheel** to change its voicing: each click is one inversion, and a full turn of them (as many clicks as the chord has notes) is exactly an octave. The name shows how far it has been moved.
+Each pad on the page shows its chord's name under a bird on a wire, and the bird's color is the kind of chord: red for major, light blue for minor, purple for dominant, orange for sus, green for augmented. Before you Learn, the wires are empty. **Tap a pad on the screen and turn the main wheel** to change its voicing: each click is one inversion, and a full turn of them (as many clicks as the chord has notes) is exactly an octave. The name shows how far it has been moved. Turn it while you hold the pad and you hear each voicing as it changes.
 
 **The main wheel turns whatever you last tapped on the screen.** After tapping a knob or Learn, tap the pad on the screen again before you turn the wheel, or the voicing won't change. Playing the pad doesn't select it. SUS, COLOR and FLIP leave the wheel on the pad.
 
@@ -79,14 +79,32 @@ While you hold a pad, each cell's word and squares light up in blue, a square fo
 
 What puts versions back:
 
-- A row's dial: turning it puts that row's four pads back as Wren dealt them.
-- Genre, Size, Bass and Deviation: each deals every row again and puts every pad back.
+- A row's dial: turning it puts that row's four pads back as Wren dealt them, their voicings included.
+- Genre, Size, Bass and Deviation: each deals every row again and puts every pad's version back. Voicings stay.
 
 Every other control keeps them, Learn included. Each pad's version is saved with the project.
 
+## The arp
+
+The page has a second tab, **Arp**, with the same pads and rows. The arp is off until you pick a pattern. With a pattern picked, a held pad plays its chord one note at a time instead of all together.
+
+| Control | What it does |
+|---|---|
+| Pattern | Off, then 25: Up, Down, Up Down and Down Up, the last two also with their ends repeated; Random; Thumb and Pinky, which keep coming back to the lowest or highest note, four of each; Skip, which jumps over notes, four; Converge and Diverge, from the outside in and the inside out, and one after the other; As Played and its reverse, in the order the pads went down |
+| Rate | 1/4 to 1/64, each also as a triplet |
+| Octaves | 1 to 4: the pattern climbs through copies of the chord an octave apart |
+| Gate | 5% to 100% of a step: how long each note is held |
+| Hold | A button: the chord keeps playing after you let go. Press another pad and that chord takes over; tap Hold again to stop |
+
+- **While the sequence plays, the arp keeps to its grid.** Stopped, it starts with the pad you press and runs at the project's tempo.
+- **Several pads held** give the arp all their notes.
+- **SUS, COLOR, FLIP and a new voicing** change what the arp plays while it runs.
+- **The four knobs are on Q-Link bank 2 while the Arp tab is up,** and the rows stay on bank 1. Hold is touch only.
+- **Turn on the MPC's Timing Correct to record the arp on the grid.** The MPC applies it to Wren's notes as it records them, so the take lands on the grid.
+
 ## The controls
 
-A page of its own, in the same look as Frank for MPC, on four Q-Link banks.
+The first tab, in the same look as Frank for MPC, on four Q-Link banks. The Arp tab's are under The arp, above.
 
 | Control | Q-Link bank | What it does |
 |---|---|---|
@@ -96,7 +114,7 @@ A page of its own, in the same look as Frank for MPC, on four Q-Link banks.
 | Deviation | 2 | Tight, Balanced or Loose: how far the chords stray from the genre's signature shapes |
 | Bass | 2 | Off, Root, or Chord tone, which makes slash chords |
 | Humanize | 3 | Mechanical to Drunk: each note a little late and a little louder or softer, by a random amount |
-| Strum | 3 | Off, Tight, Medium, Wide or Roll: one sweep across the chord that speeds up as it goes, runs faster the harder you hit, leads with its first note and keeps the inner voices under the bass and the top, and varies a little every strike |
+| Strum | 3 | Off, Tight, Medium, Wide or Roll: one sweep across the chord that speeds up as it goes, runs faster the harder you hit, leads with its first note and keeps the inner voices under the bass and the top, and varies a little every strike. A new Wren starts on Tight |
 | Direction | 3 | The order of the strum: Up, Down, Outside-in, Inside-out or Random |
 | Voice-lead | 3 | On moves each chord in a row the shortest way from the one before |
 | Learn | | A button: tap it and play pads 1 to 8 to read Pad Perform's layout (see The pads). The line under it shows its progress |
@@ -105,7 +123,7 @@ A page of its own, in the same look as Frank for MPC, on four Q-Link banks.
 | Octave | 4 | -1, 0 or +1: gets you in the ballpark, and a pad's voicing does the rest |
 | SUS, COLOR, FLIP | | Touch only, in the header: hold a pad and tap one to step that pad through other versions of its chord (see Versions) |
 
-Every setting, pad voicings and versions included, is a plugin parameter, which MPC saves with the project. On a Live III, a saved project reopened with its learned layout, dials, voicings and versions as they were. It sends on MIDI channel 1, at the velocity you hit the pad. Letting go stops the chord; a strum still rolling out finishes, each late note held as long as you held the pad. Touching a Q-Link without turning it changes nothing.
+Every setting, pad voicings and versions included, is a plugin parameter, which MPC saves with the project. On a Live III, a saved project reopened with its learned layout, dials, voicings and versions as they were. It sends on MIDI channel 1, at the velocity you hit the pad. Letting go stops the chord, and the arp too unless Hold is on; a strum still rolling out finishes, each late note held as long as you held the pad. Touching a Q-Link without turning it changes nothing.
 
 ## Recording
 
@@ -114,13 +132,14 @@ Wren plays live, so record the instrument's track to keep chords you like. Wren'
 - **Menu > Preferences > Sequencer, set REC ARM BEHAVIOR to Multi.** On Single, MPC's default, selecting a track arms it and disarms every other, so playing Wren's pads moves the arm onto Wren's track and the chords never reach the instrument's.
 - **In the Track Mixer**, turn the instrument track's record button on and Wren's off. Set the instrument track's **Monitor** to **Auto**, and record-arm becomes the switch: armed, the track plays Wren live so you can audition and record; disarmed, it plays what you recorded and ignores Wren.
 - **Select Wren's track, press Rec, then Play,** and play the pads. The chords land on the instrument's track.
+- **Timing Correct applies to what you record.** Turn it on to put an arp's notes on the grid, and off to keep the roll of a strummed chord as you played it.
 - **When you have the take, set the instrument track's Monitor to Off** so the recorded chords play. On **In**, the setting you play live with, the MPC plays only what comes in and the recording stays silent. Set it back to **In** or **Auto** to play Wren through that track again.
 
 ## Limits
 
 - **Its MIDI port is not an official Akai route.** MPC OS discards the MIDI a plugin sends the usual way, so Wren opens a port of its own. That port has worked on a stock MPC Live III on MPC OS 3.10.1 and 3.11, and a later update could close it.
 - **Octave +1 does little on House**, which already sits its chords high.
-- **Strum and humanize land on MPC's audio blocks,** a few milliseconds apart, rather than on the exact sample.
+- **Strum, humanize and the arp land on MPC's audio blocks,** a few milliseconds apart, rather than on the exact sample.
 - **Wren drops what looks like its own output coming back in**, to stop a loop feeding itself: a note arriving within 60 ms of Wren sending the same note at the same velocity. A real press that matches both by chance is dropped too. With Wren's own track set to take its own port on a Live III, each pad still played its chord once and stopped.
 - **Pads are read from Pad Perform's Notes layout**, in one of Wren's nine scales, and only after a Learn. Chromatic, chord and progression layouts are not read.
 - **A version's name can be wider than its pad.** A version that names notes out of the key can be, about one version in twelve at the starting dials. A name is also held to the 23 bytes of text MPC is given, so on the rare chord with four notes out of the key, the last one named can be left off.
@@ -133,7 +152,7 @@ A release comes built, so this is only for changing the source. It needs Docker.
 vst/build.sh
 ```
 
-That runs an offline test under ASan and UBSan (every note of every pad checked to be in its key and scale, the MIDI in and out, the strum), then builds for both kinds of MPC and writes the finished folder to `vst/build/VST2 Plugins/Sample Found - VST - Wren/`.
+That runs an offline test under ASan and UBSan (every note of every pad checked to be in its key and scale, the MIDI in and out, the strum, the arp), then builds for both kinds of MPC and writes the finished folder to `vst/build/VST2 Plugins/Sample Found - VST - Wren/`.
 
 On a Mac, with `RENDER_HTML` set to a saved copy of `https://samplefound.com/apps/wren`, it first runs the web app's own chord generator from the same seeds as the C engine and requires every chord to match (notes, name, numeral and class). Without them the build skips that check.
 
@@ -144,6 +163,8 @@ The chord tables in `vst/engine_data.h` are read out of that page by `python3 to
 **Pull requests are not being accepted yet.** The bug report form is for bugs you can make happen again and for security problems. It asks for your MPC, its firmware and, if you can reach it, Wren's log, which is `/tmp/render-vst.log` on the MPC. Reports are read, and a reply isn't promised.
 
 ## Credits
+
+Art direction by Worn PK, drawn with Claude.
 
 Wren's MIDI reaches the MPC through a port of its own, a method proved in sd88me's [Open MPC](https://github.com/open-mpc/mpc-vst-plugins) project. Before Akai's own plugin support, NoQuestion and dustyslices first described loading plugins on MPC OS, on MPC-Forums. Early versions were tested on bonsaipanda's SSH firmware image, with SSH tools by TheKikGen.
 

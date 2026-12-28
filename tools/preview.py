@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Put the page together as MPC would draw it, for a look before a device test.
 
-    docker run ... render-art python3 tools/preview.py <Plugin Skins dir> <out.png> [<values> <font dir>]
+    docker run ... render-art python3 tools/preview.py <Plugin Skins dir> <out.png> [<values> <font dir> [<tab>]]
 
 With no values the knobs are spread over their sweep and the birds over the classes. <values> is a file
 of "parameter|name|text|value" lines, as the plugin reports them, and <font dir> holds Titillium Web's
 400, 600 and 700 (titillium-web-latin-<weight>-normal.woff2), for the text MPC writes.
+<tab> is the tab to draw, 1 unless given.
 """
 import json
 import os
@@ -26,12 +27,13 @@ if len(sys.argv) > 3:
 WEIGHT = {"Regular": 400, "SemiBold": 600, "Bold": 700}
 
 # read from the page file itself, so what is seen is what MPC is told
-page = json.load(open(os.path.join(SKIN, "TUI.json")))["pageData"]["componentDefinitions"]["localComponentDefinitions"]
-defs = {c["key"]: c["value"] for c in page}
-img = Image.open(os.path.join(SKIN, "bg.png")).convert("RGBA")
+page = json.load(open(os.path.join(SKIN, "TUI.json")))["pageData"]
+tab = page["tabs"][int(sys.argv[5]) - 1 if len(sys.argv) > 5 else 0]["componentName"]
+defs = {c["key"]: c["value"] for c in page["componentDefinitions"]["localComponentDefinitions"]}
+img = Image.open(os.path.join(SKIN, defs[tab]["backgroundData"]["focussed"]["image"])).convert("RGBA")
 d = ImageDraw.Draw(img)
 box = lambda c: [int(v) for v in c["bounds"]["bounds"].split()]
-for placed in defs["Wren"]["componentsData"]:
+for placed in defs[tab]["componentsData"]:
     x, y, _, _ = box(placed)
     param = int(re.search(r"\d+", placed["handle remapping"]["map"][0]["value"]).group())
     words, v = values.get(param, ("", ((param * 37) % 100) / 100 if not values else 0))

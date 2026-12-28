@@ -1,4 +1,4 @@
-/* Render for MPC OS standalone, 0.7: a MIDI chord tool as a VST2 instrument.
+/* Wren for MPC OS standalone (Render until 0.8): a MIDI chord tool as a VST2 instrument.
  *
  * Since 0.5 the pads can be read in any key: Learn takes a sweep of pads 1 to 8 in MPC's Pad Perform
  * layout and reads the pads, and Render's own Key and Scale, from it (see LEARN). Since 0.6 Learn is
@@ -7,6 +7,8 @@
  * Since 0.7, Render versions (see VERSIONS): hold a pad and tap SUS, COLOR or FLIP in the page's header
  * to step that pad through other versions of its chord while it keeps sounding. versions.h is Found OS's,
  * copied unchanged.
+ *
+ * Since 1.1, an arp (arp.h, and THE ARP below), off until a pattern is picked on the page's second tab.
  *
  * Pads pressed on Render's own track come in as notes; each pad's chord goes out through the
  * plugin's own ALSA sequencer port (client "Wren" since the 2026-12-26 rename, port "MIDI Out"), which MPC lists as
@@ -63,6 +65,10 @@ struct AEffect {
     void (*processDoubleReplacing)(AEffect *, double **, double **, int32_t);
     char future[56];
 };
+typedef struct {
+    double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barStartPos, cycleStartPos, cycleEndPos;
+    int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags;
+} VstTimeInfo;
 typedef struct { int32_t type, byteSize, deltaFrames, flags; char data[16]; } VstEvent;
 typedef struct {
     int32_t type, byteSize, deltaFrames, flags, noteLength, noteOffset;
@@ -77,7 +83,8 @@ enum {
     effCanBeAutomated = 26, effGetPlugCategory = 35, effGetEffectName = 45, effGetVendorString = 47,
     effGetProductString = 48, effGetVendorVersion = 49, effCanDo = 51, effGetVstVersion = 58,
 };
-enum { audioMasterAutomate = 0, audioMasterUpdateDisplay = 42 };
+enum { audioMasterAutomate = 0, audioMasterGetTime = 7, audioMasterUpdateDisplay = 42 };
+enum { kVstTransportPlaying = 1 << 1, kVstPpqPosValid = 1 << 9, kVstTempoValid = 1 << 10 };
 enum { kVstMidiType = 1 };
 enum { effFlagsCanReplacing = 1 << 4, effFlagsIsSynth = 1 << 8 };
 
@@ -85,10 +92,11 @@ enum { effFlagsCanReplacing = 1 << 4, effFlagsIsSynth = 1 << 8 };
 #define PLUG_NAME "Wren"
 #define PLUG_VENDOR "Sample Found"
 #define PLUG_UID 0x5346526e /* 'SFRn' */
-#define PLUG_VERSION 10000  /* 1.0.0: major x 10000 + minor x 100 + patch */
+#define PLUG_VERSION 10100  /* 1.1.0: major x 10000 + minor x 100 + patch */
 
 #include "engine.h"
 #include "versions.h"
+#include "arp.h"
 
 static const char *const NOTE_NAMES[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 /* The band's frames: engine.h's first five classes in order (a bare dim never reaches a pad), then,
@@ -109,10 +117,12 @@ enum {
     /* since 0.7, Render versions (see VERSIONS), all after 0.6's 50 so a saved project opens unchanged:
      * each pad's version, saved with the project; the SUS, COLOR and FLIP cells' taps, buttons like Learn;
      * and the three cells' looks, which the plugin sets as it does the bands */
-    P_VER0 = 50, P_FAM0 = 66, P_CELL0 = 69, NPARAMS = 72
+    P_VER0 = 50, P_FAM0 = 66, P_CELL0 = 69,
+    /* since 1.1, the arp, on the second tab: four dials, and Hold, a button that is saved */
+    P_ARP = 72, P_RATE, P_OCTS, P_GATE, P_HOLD, NPARAMS = 77
 };
 _Static_assert(P_MAPSCALE == 49 && P_VER0 == P_MAPSCALE + 1 && P_FAM0 == P_VER0 + 16 && P_CELL0 == P_FAM0 + VER_FAMILIES &&
-               NPARAMS == P_CELL0 + VER_FAMILIES, "parameters are only ever appended");
+               P_ARP == P_CELL0 + VER_FAMILIES && NPARAMS == P_HOLD + 1, "parameters are only ever appended");
 #define MAP_ROOT_ZONES 129      /* 0 = nothing learned, else A01's note + 1 */
 #define NDIALS 15
 /* A pad's voicing: one click of the main wheel is one inversion. MPC steps a control by 0.01 a
@@ -143,13 +153,21 @@ static const char *const OCT_WORD[] = {"-1", "0", "+1"};
 #define ROW_SEARCH 160
 
 /* Each dial's zone count and its words (NULL: the display is worked out elsewhere). A new instance
- * arrives on Lo-fi in A natural minor, with Size and Bass at Lo-fi's own defaults. */
+ * arrives on Lo-fi in A natural minor, with Size and Bass at Lo-fi's own defaults, and since 1.1 on Strum Tight, as every
+ * Wren does (features.md, 2026-12-28; Off until then). A saved project brings its own value back. */
 static const struct { const char *name; int zones; const char *const *word; int start; } DIAL[NDIALS] = {
     {"Row A13-16", ROW_TAKES, NULL, 0}, {"Row A09-12", ROW_TAKES, NULL, 0},
     {"Row A05-08", ROW_TAKES, NULL, 0}, {"Row A01-04", ROW_TAKES, NULL, 0},
     {"Genre", 7, GENRE_WORD, 3}, {"Size", 3, SIZE_WORD, 1}, {"Deviation", 3, DEV_WORD, 1}, {"Bass", 3, BASS_WORD, 1},
-    {"Humanize", 5, HUM_WORD, 0}, {"Strum", 5, STRUM_WORD, 0}, {"Direction", 5, DIR_WORD, 0}, {"Voice-lead", 2, VL_WORD, 0},
+    {"Humanize", 5, HUM_WORD, 0}, {"Strum", 5, STRUM_WORD, 1}, {"Direction", 5, DIR_WORD, 0}, {"Voice-lead", 2, VL_WORD, 0},
     {"Scale", 9, SCALE_WORD, 1}, {"Key", 12, NOTE_NAMES, 9}, {"Octave", 3, OCT_WORD, 1},
+};
+
+/* The arp's four dials and Hold, in the parameters' order. A new instance has it off: MPC has an arp of its own that works
+ * on Wren's chords (Worn PK, 2026-12-28), so this one waits to be asked. */
+static const struct { const char *name; int zones, start; } ARP_DIAL[5] = {
+    {"Arp Pattern", ARP_PATTERNS + 1, 0}, {"Arp Rate", ARP_RATES, 4}, {"Arp Octaves", ARP_OCTAVES, 0},
+    {"Arp Gate", ARP_GATES, 11}, {"Arp Hold", 2, 0},
 };
 
 /* ---- VERSIONS, since 0.7 (Worn PK's calls, 2026-12-15, from mockups/plugin-tiles/) -----------------
@@ -206,7 +224,7 @@ static int version_pad(unsigned held, int last) {
 static int zones_of(int i) {
     return i < NDIALS ? DIAL[i].zones : i < P_CLASS0 ? 2 * VOICE_RANGE + 1 : i < P_LEARN ? NBAND :
            i == P_LEARN ? 2 : i == P_MAPROOT ? MAP_ROOT_ZONES : i == P_MAPSCALE ? ENG_SCALES_N :
-           i < P_FAM0 ? VER_CODES : i < P_CELL0 ? 2 : NCELL;
+           i < P_FAM0 ? VER_CODES : i < P_CELL0 ? 2 : i < P_ARP ? NCELL : ARP_DIAL[i - P_ARP].zones;
 }
 
 /* ---- pads in, chords out ---------------------------------------------------------------------
@@ -291,17 +309,32 @@ enum { DIR_UP, DIR_DOWN, DIR_OUTIN, DIR_INOUT, DIR_RANDOM };
 #define BURST_MS 100
 #define BURST_MAX 12
 
+/* ---- THE ARP, since 1.1 ----------------------------------------------------------------------------------------------
+ * arp.h holds the patterns and the keys; this is when they play. With a pattern picked, what a pad's chord would have sent
+ * goes to the arp as keys instead, strum and all, and the arp sends one note at a time out of the same port.
+ *   - While MPC plays, steps fall on the sequence's own grid, so a chord pressed between two waits for the next, and a
+ *     recording lands on the beat. A start or a loop seen up to ARP_LATE into a step still plays it, unless one has just
+ *     played: MPC's blocks don't have to begin where the loop does.
+ *   - While it's stopped, the first note of a chord plays at once and the rest count from it, at the project's tempo.
+ *   - Hold keeps a chord playing after its pad is let go, until the next chord takes over or Hold goes off.
+ *   - Turned on or off under a held chord, what sounds ends and the chord is struck again the new way.
+ * With the pattern Off none of this runs, and the host is never asked for the time: Wren plays exactly as 1.0 did. */
+#define ARP_LATE (8 / 96.0)     /* quarters */
+#define ARP_SHORTEST (1 / 96.0) /* quarters: the least a note is held, whatever the gate */
+#define ARP_VEL_MAX 126         /* a pad on Full Level sends 127 every time, so an arp note at 127 could pass for its echo */
+#define ARP_IN 64               /* pad events a block can hold back for the arp's clock */
+
 /* A pad's chord as it plays: since 0.7 with the version it plays (0 as dealt) and how many each family offers it. A
  * table carries a request to play a held pad again (replay_seq moves on), so the new version sounds in the same
  * table that holds it. */
 typedef struct { uint8_t n, notes[MAX_NOTES], version, counts[VER_FAMILIES]; } pchord_t;
-typedef struct { pchord_t pad[16]; int hum, strum, dir; uint32_t replay_seq; int replay_pad; } table_t;
+typedef struct { pchord_t pad[16]; int hum, strum, dir, arp[5]; uint32_t replay_seq; int replay_pad; } table_t;   /* arp: its zones, Pattern to Hold */
 
 /* One note of a held or releasing pad. `on` and `off` are sample times; off is NEVER until the pad
  * lets go. */
 #define NEVER UINT64_MAX
 enum { V_IDLE, V_WAITING, V_SOUNDING };
-typedef struct { uint8_t note, vel, state; uint64_t on, off; } voice_t;
+typedef struct { uint8_t note, vel, state, turn; uint64_t on, off; } voice_t;   /* turn: its place in the strum */
 typedef struct { int n, down, vel; uint64_t pressed_at; voice_t v[MAX_NOTES]; } padplay_t;   /* vel: the press's, for a replay */
 
 typedef struct {
@@ -350,6 +383,13 @@ typedef struct {
     uint8_t unknown_logged[128];
     uint64_t echo_until[128];
     uint64_t now, burst_t0;
+    /* the arp (1.1). Its position is in quarters, a line through (arp_t0, arp_q0) */
+    arp_t arp;
+    int arp_on, arp_truly, arp_rolling, arp_note;   /* arp_note: the one sounding, -1 = none */
+    uint64_t arp_t0, arp_off, arp_struck;           /* arp_off: when it ends. arp_struck: when the last one began */
+    double arp_q0, arp_speed, arp_from, arp_expect; /* arp_speed: quarters a sample. arp_from: steps before it are done */
+    struct { uint64_t at; unsigned char d[3]; } in[ARP_IN];
+    int nin;
     int burst_n, burst_logged, nmidi;
     float sr;
     volatile char need_display;
@@ -403,7 +443,7 @@ static void tflush(rn_t *g) {
     for (; r != w; r++) {
         int k = g->tlog[r % 64].kind, a = g->tlog[r % 64].a, b = g->tlog[r % 64].b, c = g->tlog[r % 64].c;
         if (k == T_MIDI) logf_("midi in %02x %d %d", a, b, c);
-        else if (k == T_CHORD && b < 0) logf_("pad A%02d again, its new version: %d notes out", a + 1, c);
+        else if (k == T_CHORD && b < 0) logf_("pad A%02d again, as changed: %d notes out", a + 1, c);
         else if (k == T_CHORD) logf_("pad A%02d from note %d: %d notes out", a + 1, b, c);
         else if (k == T_NOTES) {
             char t[64] = "";
@@ -712,6 +752,7 @@ static void publish(rn_t *g) {
     g->built.hum = g->zone[P_HUM];
     g->built.strum = g->zone[P_STRUM];
     g->built.dir = g->zone[P_DIR];
+    for (int k = 0; k < 5; k++) g->built.arp[k] = g->zone[P_ARP + k];
     pthread_mutex_lock(&g->lock);
     g->pending = g->built;
     __atomic_store_n(&g->have_pending, 1, __ATOMIC_RELEASE);
@@ -772,9 +813,24 @@ static void version_tap(rn_t *g, int f) {
     logf_("%s: A%02d to %s", FAM_WORD[f], pad + 1, g->name[pad]);
 }
 
+/* A pad's voicing has moved. While that pad is held it is heard at once, at the press's own velocity, as a version is:
+ * Worn PK, 2026-12-28, wants Wren alike on every device, and asked for this on the OP-1 Field the day before ("when I hold
+ * a chord and change the voicing, I don't hear the change"). Until 1.0 it waited for the next press. Clicks past the
+ * playable range change no note and strike nothing. */
+static void voicing_turned(rn_t *g, int pad) {
+    const pchord_t was = g->built.pad[pad];
+    build(g);
+    const pchord_t *is = &g->built.pad[pad];
+    if ((__atomic_load_n(&g->held_word, __ATOMIC_ACQUIRE) >> pad & 1) && (is->n != was.n || memcmp(is->notes, was.notes, is->n))) {
+        g->built.replay_seq++;
+        g->built.replay_pad = pad;
+    }
+    publish(g);
+}
+
 /* A cell's look is the audio side's to set: its value is the middle of its frame's share. */
 static float raw_of(rn_t *g, int i) {
-    if (i >= P_CELL0 && i < NPARAMS) return (__atomic_load_n(&g->cell_shown[i - P_CELL0], __ATOMIC_RELAXED) + 0.5f) / NCELL;
+    if (i >= P_CELL0 && i < P_ARP) return (__atomic_load_n(&g->cell_shown[i - P_CELL0], __ATOMIC_RELAXED) + 0.5f) / NCELL;
     return g->raw[i];
 }
 
@@ -840,12 +896,12 @@ static void setParameter(AEffect *e, int32_t i, float n) {
     n = clamp01(n);
     int first = !g->seen[i];
     g->seen[i] = 1;
-    if ((i >= P_CLASS0 && i < P_LEARN) || i >= P_CELL0) {   /* the bands and, since 0.7, the cells' looks */
+    if ((i >= P_CLASS0 && i < P_LEARN) || (i >= P_CELL0 && i < P_ARP)) {   /* the bands and, since 0.7, the cells' looks */
         if (n != raw_of(g, i)) g->report[i] = 1;
         return;
     }
-    int button = i == P_LEARN || (i >= P_FAM0 && i < P_CELL0);
-    if (!first && !button && touch_spike(n, g->raw[i])) {   /* Learn and the cells are buttons: 0 and 1 are presses */
+    int button = i == P_LEARN || (i >= P_FAM0 && i < P_CELL0) || i == P_HOLD;
+    if (!first && !button && touch_spike(n, g->raw[i])) {   /* Learn, the cells and Hold are buttons: 0 and 1 are presses */
         if (g->nlog < 3000) { g->nlog++; logf_("param %d %.6f ignored as a touch", i, n); }
         g->report[i] = 1;
         return;
@@ -896,6 +952,11 @@ static void setParameter(AEffect *e, int32_t i, float n) {
         else g->need_display = 1;
         return;
     }
+    if (i >= P_ARP) {   /* since 1.1: the arp's own, which deal no chord */
+        g->zone[i] = zone_of(n, zones_of(i));
+        publish(g);
+        return;
+    }
     int z = i >= P_VOICE0 ? (int)lroundf(n * 2 * VOICE_RANGE) : zone_of(n, zones_of(i));
     if (z == g->zone[i]) { g->need_display = 1; return; }
     g->zone[i] = z;
@@ -912,11 +973,18 @@ static void setParameter(AEffect *e, int32_t i, float n) {
             if (!g->bass_touched) { g->zone[P_BASS] = gd->bass; g->raw[P_BASS] = (gd->bass + 0.5f) / 3; g->report[P_BASS] = 1; }
         }
         /* since 0.7 (see VERSIONS): a row's new take puts its four pads back as dealt; Genre, Size, Bass and
-         * Deviation deal every row anew and put every pad back */
-        if (i < P_GENRE) versions_off(g, (3 - (i - P_ROW0)) * 4, 4);
+         * Deviation deal every row anew and put every pad back. Since 1.1 a row's new take puts its voicings back too, as
+         * on every Wren: a voicing was dialed for the chord that has just gone. */
+        if (i < P_GENRE) {
+            const int from = (3 - (i - P_ROW0)) * 4;
+            versions_off(g, from, 4);
+            for (int p = from; p < from + 4; p++)
+                if (g->zone[P_VOICE0 + p] != VOICE_RANGE) set_own(g, P_VOICE0 + p, VOICE_RANGE);
+        }
         else if (i == P_GENRE || i == P_SIZE || i == P_BASS || i == P_DEV) versions_off(g, 0, 16);
     }
     if (i == P_HUM || i == P_STRUM || i == P_DIR) publish(g);
+    else if (i >= P_VOICE0 && i < P_CLASS0) voicing_turned(g, i - P_VOICE0);
     else { build(g); publish(g); }
 }
 
@@ -927,6 +995,7 @@ static float getParameter(AEffect *e, int32_t i) {
 
 /* ---- the audio side ------------------------------------------------------------------------ */
 static void press(rn_t *g, int pad, int from, int vel, uint64_t at);
+static void arp_settings(rn_t *g);
 
 /* Versions (0.7): which pads are held, for a tap on the message side, and the three cells' looks for the pad a tap
  * would step (version_pad), reported to MPC when one changes. */
@@ -948,6 +1017,7 @@ static void held_update(rn_t *g) {
 static void take_pending(rn_t *g) {
     if (__atomic_load_n(&g->have_pending, __ATOMIC_ACQUIRE) && pthread_mutex_trylock(&g->lock) == 0) {
         g->live = g->pending;
+        arp_settings(g);
         __atomic_store_n(&g->have_pending, 0, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&g->lock);
     }
@@ -961,11 +1031,13 @@ static void take_pending(rn_t *g) {
         if (g->map) g->base = map_root(g->map);   /* read from the bank learned on until a press says otherwise */
         memset(g->unknown_logged, 0, sizeof g->unknown_logged);
     }
-    /* a tap stepped a held pad's version: it sounds now, at the press's own velocity, if the pad is still down */
+    /* a tap stepped a held pad's version, or the wheel its voicing: it sounds now, at the press's own velocity, if the pad is still down */
     if (g->live.replay_seq != g->replay_done) {
         g->replay_done = g->live.replay_seq;
         int p = g->live.replay_pad;
+        g->arp_truly = 1;   /* a chord struck again gives up its old notes, held or not */
         if (p >= 0 && p < 16 && g->play[p].down) press(g, p, -1, g->play[p].vel ? g->play[p].vel : 100, g->now);
+        g->arp_truly = 0;
     }
     held_update(g);
 }
@@ -986,27 +1058,91 @@ static void send(rn_t *g, int on, int m, int vel, uint64_t at) {
     port_send(g->port, on, m, vel);
 }
 
-/* A note two pads share only stops when the last of them lets go, and one struck again is
- * retriggered rather than stacked. */
-static void voice_on(rn_t *g, voice_t *v, uint64_t at) {
-    uint8_t m = v->note;
-    if (g->sounding[m]) send(g, 0, m, 0, at);
-    if (g->sounding[m] < 255) g->sounding[m]++;
-    send(g, 1, m, v->vel, at);
+/* A note-on, and what the echo guard needs to know it by. */
+static void send_on(rn_t *g, int m, int vel, uint64_t at) {
+    send(g, 1, m, vel, at);
     if (g->echo_on[m] < 255) g->echo_on[m]++;
     g->echo_until[m] = at + (uint64_t)(g->sr * ECHO_MS / 1000);
-    g->echo_vel[m] = v->vel;
+    g->echo_vel[m] = (uint8_t)vel;
+}
+
+/* A note two pads share only stops when the last of them lets go, and one struck again is
+ * retriggered rather than stacked. With the arp on, the same count says when its key goes up. */
+static void voice_on(rn_t *g, voice_t *v, uint64_t at) {
+    uint8_t m = v->note;
+    if (g->arp_on) {
+        int was = g->arp.n && !g->arp.renew;
+        arp_down(&g->arp, m, v->vel);
+        if (!was && g->arp.n == 1 && !g->arp_rolling) {   /* the first key, with no sequence to wait for: the grid begins here */
+            g->arp_t0 = at;
+            g->arp_q0 = g->arp_from = 0;
+        }
+    } else {
+        if (g->sounding[m]) send(g, 0, m, 0, at);
+        send_on(g, m, v->vel, at);
+    }
+    if (g->sounding[m] < 255) g->sounding[m]++;
     v->state = V_SOUNDING;
 }
 static void voice_off(rn_t *g, voice_t *v, uint64_t at) {
     uint8_t m = v->note;
-    if (v->state == V_SOUNDING && g->sounding[m] && --g->sounding[m] == 0) send(g, 0, m, 0, at);
+    if (v->state == V_SOUNDING && g->sounding[m] && --g->sounding[m] == 0) {
+        if (g->arp_on) arp_up(&g->arp, m, g->arp_truly);
+        else send(g, 0, m, 0, at);
+    }
     v->state = V_IDLE;
 }
 
+/* The arp's own moments before `until`: a note's end, and the steps. */
+static double arp_at(rn_t *g, uint64_t t) { return g->arp_q0 + ((double)t - (double)g->arp_t0) * g->arp_speed; }
+static void arp_end(rn_t *g, uint64_t at) {
+    if (g->arp_note >= 0) send(g, 0, g->arp_note, 0, at);
+    g->arp_note = -1;
+}
+static void arp_strike(rn_t *g, uint64_t at) {
+    int vel, note = arp_next(&g->arp, &vel);
+    if (note < 0) return;
+    arp_end(g, at);
+    send_on(g, note, vel > ARP_VEL_MAX ? ARP_VEL_MAX : vel, at);
+    double held = (g->live.arp[P_GATE - P_ARP] + 1) / (double)ARP_GATES / ARP_A_QUARTER[g->live.arp[P_RATE - P_ARP]];
+    g->arp_note = note;
+    g->arp_struck = at;
+    g->arp_off = at + (uint64_t)llround((held < ARP_SHORTEST ? ARP_SHORTEST : held) / g->arp_speed);
+}
+static void arp_until(rn_t *g, uint64_t from, uint64_t until) {
+    if (!g->arp_on || !(g->arp_speed > 0)) return;
+    const double each = ARP_A_QUARTER[g->live.arp[P_RATE - P_ARP]];
+    for (;;) {
+        double q = ceil(g->arp_from * each - 1e-6) / each, t = (q - g->arp_q0) / g->arp_speed + (double)g->arp_t0;
+        uint64_t step = t <= (double)from ? from : (uint64_t)ceil(t - 1e-3);
+        if (g->arp_note >= 0 && g->arp_off <= step && g->arp_off < until) { arp_end(g, g->arp_off); continue; }
+        if (step >= until) break;
+        arp_strike(g, step);
+        g->arp_from = q + 1e-5;
+    }
+}
+
 /* Everything due before `until` goes out: notes whose strum time has come, and notes whose held
- * time has run out. */
+ * time has run out. The arp needs its keys in the order they were struck, with its steps between them. */
 static void due(rn_t *g, uint64_t until) {
+    if (g->arp_on) {
+        for (uint64_t from = g->now;;) {
+            voice_t *next = NULL;
+            uint64_t when = until;
+            for (int p = 0; p < 16; p++)
+                for (int k = 0; k < g->play[p].n; k++) {
+                    voice_t *v = &g->play[p].v[k];
+                    if (v->state == V_IDLE) continue;
+                    uint64_t t = v->state == V_WAITING ? v->on : v->off;
+                    if (t < when || (next && t == when && v->turn < next->turn)) { when = t; next = v; }
+                }
+            arp_until(g, from, when);
+            if (!next) return;
+            if (when > from) from = when;
+            if (next->state == V_WAITING) voice_on(g, next, when);
+            else voice_off(g, next, when);
+        }
+    }
     for (int p = 0; p < 16; p++) {
         padplay_t *pp = &g->play[p];
         for (int k = 0; k < pp->n; k++) {
@@ -1063,7 +1199,8 @@ static void strum_order(rn_t *g, int n, int dir, int order[MAX_NOTES]) {
 static void press(rn_t *g, int pad, int from, int vel, uint64_t at) {
     silence(g, pad, at);
     if (at - g->burst_t0 > (uint64_t)(g->sr * BURST_MS / 1000)) { g->burst_t0 = at; g->burst_n = 0; g->burst_logged = 0; }
-    if (++g->burst_n > BURST_MAX) {
+    /* a replay (from < 0) is no note coming in, so a fast turn of the wheel is never cut as an echo */
+    if (from >= 0 && ++g->burst_n > BURST_MAX) {
         if (!g->burst_logged) { g->burst_logged = 1; tnote(g, T_BURST, g->burst_n, 0, 0); }
         return;
     }
@@ -1076,7 +1213,7 @@ static void press(rn_t *g, int pad, int from, int vel, uint64_t at) {
     pp->down = 1;
     pp->vel = vel;
     pp->pressed_at = at;
-    g->last_pad = pad;
+    if (from >= 0) g->last_pad = pad;   /* a voicing heard again does not change which pad was pressed last */
     /* the strum: onsets along one sweep, and each note's weight (see SWEEP_MS) */
     double onset[MAX_NOTES] = {0}, weight[MAX_NOTES];
     for (int k = 0; k < n; k++) weight[k] = 1;
@@ -1107,12 +1244,59 @@ static void press(rn_t *g, int pad, int from, int vel, uint64_t at) {
         v->on = at + (uint64_t)llround(dt * g->sr);
         v->off = NEVER;
         v->state = V_WAITING;
+        v->turn = (uint8_t)k;
     }
     due(g, at + 1);   /* whatever is due now goes out now, not a block late */
     tnote(g, T_CHORD, pad, from, c->n);
     int lo = 0, hi = 0;
     for (int k = 0; k < c->n && k < 8; k++) *(k < 4 ? &lo : &hi) |= c->notes[k] << (7 * (k % 4));
     tnote(g, T_NOTES, lo, hi, c->n < 8 ? c->n : 8);
+}
+
+/* The arp takes the table's settings. Turned on or off under the hands, what sounds ends, a strum still rolling out goes,
+ * and the pads still held are struck again the new way. */
+static void arp_settings(rn_t *g) {
+    const int *z = g->live.arp, on = z[0] > 0;
+    if (on) g->arp.pattern = z[0] - 1;
+    g->arp.octaves = z[P_OCTS - P_ARP] + 1;
+    if (z[P_HOLD - P_ARP] != g->arp.hold) arp_hold(&g->arp, z[P_HOLD - P_ARP]);
+    if (on == g->arp_on) return;
+    if (g->arp_on) arp_end(g, g->now);
+    for (int m = 0; m < 128; m++) {
+        if (!g->arp_on && g->sounding[m]) send(g, 0, m, 0, g->now);
+        g->sounding[m] = 0;
+    }
+    arp_forget(&g->arp);
+    g->arp_on = on;
+    g->arp_rolling = 0;
+    g->arp_t0 = g->now;
+    g->arp_q0 = g->arp_from = 0;
+    if (!(g->arp_speed > 0)) g->arp_speed = 120 / 60.0 / g->sr;
+    for (int p = 0; p < 16; p++) {
+        g->play[p].n = 0;
+        if (g->play[p].down) press(g, p, -1, g->play[p].vel ? g->play[p].vel : 100, g->now);
+    }
+}
+
+/* The arp's clock, at the top of each block: the sequence's position while MPC plays, its own while it doesn't. */
+static void arp_clock(rn_t *g, AEffect *e, int32_t n) {
+    const VstTimeInfo *ti = (const VstTimeInfo *)g->master(e, audioMasterGetTime, 0, kVstPpqPosValid | kVstTempoValid, 0, 0);
+    double here = arp_at(g, g->now);
+    if (ti && (ti->flags & kVstTempoValid) && ti->tempo > 0) g->arp_speed = ti->tempo / 60.0 / g->sr;
+    const int rolling = ti && (ti->flags & kVstTransportPlaying) && (ti->flags & kVstPpqPosValid);
+    if (rolling) {
+        if (!g->arp_rolling || fabs(ti->ppqPos - g->arp_expect) > 0.01) {   /* a start, a loop or a jump */
+            const double each = ARP_A_QUARTER[g->live.arp[P_RATE - P_ARP]];
+            double step = floor(ti->ppqPos * each + 1e-6) / each, late = ti->ppqPos - step;
+            int just = ((double)g->now - (double)g->arp_struck) * g->arp_speed < 0.5 / each && g->arp_struck;
+            g->arp_from = late <= 1e-6 || (late <= ARP_LATE && late <= 0.5 / each && !just) ? step : ti->ppqPos;
+        }
+        here = ti->ppqPos;
+        g->arp_expect = here + n * g->arp_speed;
+    }
+    g->arp_rolling = rolling;
+    g->arp_q0 = here;
+    g->arp_t0 = g->now;
 }
 
 /* The pad a pressed note belongs to in the learned layout, 0 = A01, or -1 for a note it never sends
@@ -1197,6 +1381,13 @@ static void midi_in(rn_t *g, const unsigned char *d, uint64_t at) {
             if (!g->unknown_logged[note]) { g->unknown_logged[note] = 1; tnote(g, T_UNKNOWN, note, 0, 0); }
             return;
         }
+        if (g->arp_on && g->arp.hold) {   /* pressed with no other pad down, a chord takes over from the one Hold keeps */
+            int others = 0;
+            for (int p = 0; p < 16; p++) others |= p != pad && g->play[p].down;
+            for (int p = 0; p < 16 && !others; p++)
+                if (p != pad) silence(g, p, at);   /* and from the rest of its strum */
+            if (!others) g->arp.renew = 1;
+        }
         press(g, pad, note, vel, at);
         g->pressed[note] = (uint8_t)pad;
     } else {
@@ -1209,6 +1400,16 @@ static void midi_in(rn_t *g, const unsigned char *d, uint64_t at) {
     }
 }
 
+/* The events held back for the arp, in their order. */
+static void in_play(rn_t *g) {
+    for (int k = 0; k < g->nin; k++) {
+        if (g->arp_on) due(g, g->in[k].at);
+        midi_in(g, g->in[k].d, g->in[k].at);
+    }
+    if (g->nin) held_update(g);
+    g->nin = 0;
+}
+
 static void process_events(rn_t *g, const VstEvents *ev) {
     take_pending(g);
     if (!ev) return;
@@ -1217,7 +1418,14 @@ static void process_events(rn_t *g, const VstEvents *ev) {
         const VstEvent *e = list[k];
         if (!e || e->type != kVstMidiType) continue;
         const VstMidiEvent *m = (const VstMidiEvent *)e;
-        midi_in(g, m->midiData, g->now + (m->deltaFrames > 0 ? (uint64_t)m->deltaFrames : 0));
+        const uint64_t at = g->now + (m->deltaFrames > 0 ? (uint64_t)m->deltaFrames : 0);
+        if (g->arp_on) {   /* the arp plays them in run, each at its own moment among the steps */
+            if (g->nin == ARP_IN) in_play(g);
+            g->in[g->nin].at = at;
+            memcpy(g->in[g->nin++].d, m->midiData, 3);
+        } else {
+            midi_in(g, m->midiData, at);
+        }
     }
     held_update(g);   /* the pads held now, before the next tap can ask */
 }
@@ -1238,7 +1446,10 @@ static void run(AEffect *e, float **out, int32_t n, int accumulate) {
         g->need_display = 0;
         g->master(e, audioMasterUpdateDisplay, 0, 0, 0, 0.0f);
     }
+    if (g->arp_on) arp_clock(g, e, n);
+    in_play(g);
     due(g, g->now + (uint64_t)n);
+    if (g->arp_on) g->arp_from = fmax(g->arp_from, arp_at(g, g->now + (uint64_t)n - 1));   /* a step after the last sample is the next block's */
     g->now += (uint64_t)n;
 }
 
@@ -1258,7 +1469,8 @@ static void param_name(int i, char *t, size_t len) {
     else if (i < P_VER0) snprintf(t, len, "%s", i == P_LEARN ? "Learn" : i == P_MAPROOT ? "Bank" : "Learned Scale");
     else if (i < P_FAM0) snprintf(t, len, "A%02d Version", i - P_VER0 + 1);
     else if (i < P_CELL0) snprintf(t, len, "%s", FAM_WORD[i - P_FAM0]);
-    else snprintf(t, len, "%s Cell", FAM_WORD[i - P_CELL0]);
+    else if (i < P_ARP) snprintf(t, len, "%s Cell", FAM_WORD[i - P_CELL0]);
+    else snprintf(t, len, "%s", ARP_DIAL[i - P_ARP].name);
 }
 
 /* Learn's text, in the box under the button: the sweep's progress while it listens, else whether
@@ -1296,6 +1508,11 @@ static void param_display(rn_t *g, int i, char *t, size_t len) {
         if (v) snprintf(t, len, "%s %d", FAM_WORD[(v - 1) / VER_STEPS], (v - 1) % VER_STEPS + 1);
         else snprintf(t, len, "As dealt");
     }
+    else if (i == P_ARP) snprintf(t, len, "%s", ARP_WORD[g->zone[i]]);
+    else if (i == P_RATE) snprintf(t, len, "%s", ARP_RATE_WORD[g->zone[i]]);
+    else if (i == P_OCTS) snprintf(t, len, "%d", g->zone[i] + 1);
+    else if (i == P_GATE) snprintf(t, len, "%d%%", (g->zone[i] + 1) * 5);
+    else if (i == P_HOLD) snprintf(t, len, "%s", g->zone[i] ? "On" : "Off");
     else snprintf(t, len, "%s", FAM_WORD[(i < P_CELL0 ? i - P_FAM0 : i - P_CELL0)]);   /* a cell is drawn, not written */
 }
 
@@ -1306,8 +1523,9 @@ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t v, void
     case effOpen: return 1;
     case effClose:
         tflush(g);
+        if (g->arp_note >= 0) port_send(g->port, 0, g->arp_note, 0);
         for (int m = 0; m < 128; m++)
-            if (g->sounding[m]) port_send(g->port, 0, m, 0);   /* waiting notes simply never start */
+            if (g->sounding[m] && !g->arp_on) port_send(g->port, 0, m, 0);   /* waiting notes simply never start */
         port_close(g->port);
         pthread_mutex_destroy(&g->lock);
         logf_("closed");
@@ -1320,8 +1538,8 @@ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t v, void
     case effGetVendorVersion: return PLUG_VERSION;
     case effGetVstVersion: return 2400;
     /* the knobs, Learn and since 0.7 the SUS, COLOR and FLIP taps, as Learn; never the bands, the learned layout,
-     * the versions (set by the taps, saved as values) or the cells' looks */
-    case effCanBeAutomated: return idx >= 0 && (idx < P_CLASS0 || idx == P_LEARN || (idx >= P_FAM0 && idx < P_CELL0));
+     * the versions (set by the taps, saved as values) or the cells' looks. Since 1.1 the arp's five too */
+    case effCanBeAutomated: return idx >= 0 && idx < NPARAMS && (idx >= P_ARP || idx < P_CLASS0 || idx == P_LEARN || (idx >= P_FAM0 && idx < P_CELL0));
     case effGetParamName:
         if (idx >= 0 && idx < NPARAMS) { char t[32]; param_name(idx, t, sizeof t); copy_str(p, t, 32); }
         return 1;
@@ -1340,7 +1558,7 @@ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t v, void
     case effSetBlockSize: case effMainsChanged: return 1;
     case effProcessEvents: process_events(g, p); return 1;
     case effCanDo:
-        return (!strcmp(p, "receiveVstEvents") || !strcmp(p, "receiveVstMidiEvent")) ? 1 : -1;
+        return (!strcmp(p, "receiveVstEvents") || !strcmp(p, "receiveVstMidiEvent") || !strcmp(p, "receiveVstTimeInfo")) ? 1 : -1;
     default: return 0;
     }
 }
@@ -1355,15 +1573,22 @@ __attribute__((visibility("default"))) AEffect *VSTPluginMain(audioMasterCallbac
     for (int p = 0; p < 16; p++) { g->zone[P_VOICE0 + p] = VOICE_RANGE; g->cls[p] = -1; }
     for (int i = 0; i < NDIALS; i++) g->raw[i] = (g->zone[i] + 0.5f) / zones_of(i);
     for (int p = 0; p < 16; p++) g->raw[P_VOICE0 + p] = 0.5f;
-    for (int i = P_LEARN; i < NPARAMS; i++) g->raw[i] = 0.5f / zones_of(i);   /* nothing learned, every pad as dealt */
+    for (int i = P_LEARN; i < P_ARP; i++) g->raw[i] = 0.5f / zones_of(i);   /* nothing learned, every pad as dealt */
     g->raw[P_LEARN] = 0.0f;                                                     /* the button off */
     for (int f = 0; f < VER_FAMILIES; f++) g->raw[P_FAM0 + f] = 0.0f;           /* and the cells' taps */
+    for (int k = 0; k < 5; k++) {
+        g->zone[P_ARP + k] = ARP_DIAL[k].start;
+        g->raw[P_ARP + k] = k == P_HOLD - P_ARP ? 0.0f : (ARP_DIAL[k].start + 0.5f) / ARP_DIAL[k].zones;
+    }
+    arp_init(&g->arp);
+    g->arp_note = -1;
     g->last_pad = -1;
     g->built.replay_pad = -1;
     g->rng = ((uint32_t)time(NULL) ^ (uint32_t)(uintptr_t)g) | 1;
     memset(g->pressed, 255, sizeof g->pressed);
     build(g);
     for (int i = 0; i < NPARAMS; i++) g->report[i] = 0;   /* nothing to correct before MPC has asked */
+    for (int k = 0; k < 5; k++) g->built.arp[k] = g->zone[P_ARP + k];
     g->live = g->pending = g->built;
     g->port = port_open();
     logf_("created, version %d", PLUG_VERSION);

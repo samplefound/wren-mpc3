@@ -2,6 +2,15 @@
 
 What changed in each version of Wren for MPC, newest first. It was Render until 0.8. The versions before 0.2 were test builds: they played chords captured from the web app rather than making their own.
 
+## 1.1.0 (2026-12-28)
+
+- **An arp, on a second tab.** 25 patterns, ten rates from 1/4 to 1/64 triplet, 1 to 4 octaves, a gate, and Hold, the same as Wren's on the OP-1 Field. It is off until you pick a pattern. With the MPC's Timing Correct on, a recorded arp lands on the grid.
+- **A new voicing is heard at once.** Turn the main wheel while you hold a pad and the chord changes under your finger. Before, it waited for the next press.
+- **Turning a row's dial also puts that row's voicings back,** along with its versions.
+- **A new Wren starts on a Tight strum.** Projects you have saved keep the strum they had.
+- **Wren's symbol is now a bird,** on the tile in the Sounds browser, on the Track Edit icon and in the page's header.
+- **Projects saved on 1.0 open unchanged.** The arp's settings come after the old ones and start switched off.
+
 ## 1.0.0 (2026-12-28)
 
 - **First public release.** Chords, controls and saved projects are the same as 0.8.

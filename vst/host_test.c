@@ -47,7 +47,9 @@
  *         held; with none held nothing happens; a release keeps the version; the cells' looks follow;
  *       - a row's new take puts its own four back, Genre, Size, Bass and Deviation every pad, and nothing else does,
  *         a restore least of all, in either order;
- *       - a project saved with versions reopens on them, in index order and in reverse.
+ *       - a project saved with versions reopens on them, in index order and in reverse;
+ *   - since 1.1: a row's new take puts its own voicings back and nothing else does; a new instance starts on Strum
+ *     Tight; and the arp (see arp_all below).
  */
 #include <dlfcn.h>
 #include <stdint.h>
@@ -88,7 +90,9 @@ enum {
     P_ROW0 = 0, P_GENRE = 4, P_SIZE, P_DEV, P_BASS, P_HUM, P_STRUM, P_DIR, P_VL, P_SCALE, P_KEY, P_OCT,
     P_VOICE0 = 15, P_CLASS0 = 31, P_LEARN = 47, P_MAPROOT, P_MAPSCALE,
     /* since 0.7, appended: each pad's version, the SUS, COLOR and FLIP taps, and the three cells' looks */
-    P_VER0 = 50, P_FAM0 = 66, P_CELL0 = 69, NPARAMS = 72, NPARAMS_06 = 50
+    P_VER0 = 50, P_FAM0 = 66, P_CELL0 = 69,
+    /* since 1.1, appended: the arp */
+    P_ARP = 72, P_RATE, P_OCTS, P_GATE, P_HOLD, NPARAMS = 77, NPARAMS_10 = 72, NPARAMS_06 = 50
 };
 #define ROW_TAKES 20
 
@@ -101,8 +105,15 @@ static int g_nauto;
  * reported through audioMasterAutomate (Generate's CLAUDE.md: MPC kept a touch's ignored 0.0 and saved it). */
 static AEffect *g_watch;
 static float g_mpc[128];
+/* The host's clock, for the arp: NULL-like (0) until a test turns it on, as a host that keeps no time answers. */
+static struct {
+    double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barStartPos, cycleStartPos, cycleEndPos;
+    int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags;
+} g_time;
+static int g_time_on, g_time_asked;
 static intptr_t master(AEffect *e, int32_t op, int32_t idx, intptr_t v, void *p, float o) {
     (void)v; (void)p;
+    if (op == 7) { g_time_asked++; return g_time_on ? (intptr_t)&g_time : 0; }
     if (op == 0 && g_nauto < 4096) { g_auto[g_nauto].index = idx; g_auto[g_nauto].value = o; g_nauto++; }
     if (op == 0 && e && e == g_watch && idx >= 0 && idx < 128) g_mpc[idx] = o;
     return 0;
@@ -294,6 +305,7 @@ static AEffect *fresh_learned(void) {
     learn(f, 48, 0);
     set(f, P_KEY, 9, 12);
     set(f, P_SCALE, 1, 9);
+    set(f, P_STRUM, 0, 5);   /* a block chord, so a press sends it all at once */
     blocks(f, 2);
     return f;
 }
@@ -657,6 +669,78 @@ static void versions_taps(void) {
     f->dispatcher(f, effClose, 0, 0, NULL, 0);
 }
 
+/* A voicing turned while its pad is held is heard at once: the old notes stop and the new ones start at the press's own
+ * velocity. Only for the pad turned, only while it is held, and only when a note changes. */
+static void voicing_heard_while_held(void) {
+    AEffect *f = fresh_learned();
+    const sent_t *s;
+    uint8_t before[8], now[8];
+    int nb, nn;
+    midi(f, 0x90, PAD_NOTE[1], 61, 0);    /* A02, then A05 last */
+    midi(f, 0x90, PAD_NOTE[4], 90, 0);
+    block(f);
+    /* A02 alone moves, up and down, A05 sounding on */
+    static const int step[] = {1, 2, 1, 0, -1};
+    uint8_t other[8];
+    int no = notes_of(f, 4, other);
+    for (int k = 0; k < 5; k++) {
+        nb = notes_of(f, 1, before);
+        clear();
+        f->setParameter(f, P_VOICE0 + 1, voicing(step[k]));
+        block(f);
+        nn = notes_of(f, 1, now);
+        CHECK(nb != nn || memcmp(before, now, nn), "A02's voicing %d changed no note", step[k]);
+        /* every new note struck at 61, and nothing struck that is not A02's */
+        int n = sent(&s), ons = 0, ok = 1;
+        for (int i = 0; i < n; i++) if (s[i].on) { ons++; ok &= s[i].vel == 61 && memchr(now, s[i].note, nn) != NULL; }
+        CHECK(ons == nn && ok, "A02 held, voicing %d: %d notes struck, wants its %d at 61", step[k], ons, nn);
+        /* each old note stops, unless A05 holds it too or it was struck again */
+        for (int j = 0; j < nb; j++) {
+            int off = 0;
+            for (int i = 0; i < n; i++) off |= !s[i].on && s[i].note == before[j];
+            CHECK(off || memchr(other, before[j], no), "voicing %d left note %d sounding", step[k], before[j]);
+        }
+    }
+    /* A05 was pressed last, and turning A02 has not changed that: a tap still steps A05 */
+    tap(f, 0);
+    CHECK(code_of(f, 4) == 1 && code_of(f, 1) == 0, "after A02's voicing, SUS stepped A02 to %d, A05 to %d", code_of(f, 1), code_of(f, 4));
+    /* another pad, not held: silent */
+    clear();
+    f->setParameter(f, P_VOICE0 + 7, voicing(3));
+    block(f);
+    CHECK(sent(&s) == 0, "a voicing turned on a pad not held sent something");
+    /* a fast spin, a click a block, is not cut as an echo: the pad still sounds, on the last voicing */
+    for (int k = 1; k <= 40; k++) { f->setParameter(f, P_VOICE0 + 1, voicing(k % 8)); clear(); block(f); }
+    nn = notes_of(f, 1, now);
+    { int n = sent(&s), ons = 0; for (int i = 0; i < n; i++) ons += s[i].on; CHECK(ons == nn, "a fast spin ended with %d notes struck, wants %d", ons, nn); }
+    /* past the playable range: no note changes, nothing is struck again */
+    f->setParameter(f, P_VOICE0 + 1, voicing(48));
+    block(f);
+    clear();
+    f->setParameter(f, P_VOICE0 + 1, voicing(49));
+    block(f);
+    CHECK(sent(&s) == 0, "a click past the range struck the chord again");
+    /* let go of both: every note struck since the start has its off, so nothing hangs */
+    nb = notes_of(f, 1, before);
+    clear();
+    midi(f, 0x80, PAD_NOTE[4], 64, 0);
+    midi(f, 0x80, PAD_NOTE[1], 64, 0);
+    block(f);
+    { int n = sent(&s); for (int j = 0; j < nb; j++) { int off = 0; for (int i = 0; i < n; i++) off |= !s[i].on && s[i].note == before[j]; CHECK(off, "let go: note %d hangs", before[j]); } }
+    /* and with the pad up it waits for the next press */
+    clear();
+    f->setParameter(f, P_VOICE0 + 1, voicing(1));
+    block(f);
+    CHECK(sent(&s) == 0, "a voicing turned after the release sent something");
+    nn = notes_of(f, 1, now);   /* a doubled bass note is struck twice, so this counts as sent, unlike plays_pad */
+    clear();
+    midi(f, 0x90, PAD_NOTE[1], 90, 0);
+    { int got[64], k = collect(1, got), ok = k == nn; for (int j = 0; j < k && ok; j++) ok = got[j] == now[j]; CHECK(ok, "A02 pressed again does not play its new voicing"); }
+    midi(f, 0x80, PAD_NOTE[1], 64, 0);
+    blocks(f, 20);
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+}
+
 /* The first tap counts on a project saved on 0.6 (the critic's probe, 2026-12-15): Akai's host contract restores only
  * what a project saved, so a 0.6 project writes parameters 0 to 49 and never SUS, COLOR or FLIP. fresh_learned() writes
  * every value once, which MPC never does, and hid a first-write guard that ate the user's first tap on each cell. Learn,
@@ -672,6 +756,7 @@ static void versions_first_tap(void) {
         learn(f, 48, 0);
         set(f, P_KEY, 9, 12);
         set(f, P_SCALE, 1, 9);
+        set(f, P_STRUM, 0, 5);
         blocks(f, 2);
         const int p = 13;
         eng_chord_t d; eng_t en; uint8_t cnt[3];
@@ -723,26 +808,38 @@ static void versions_resets(void) {
     }
     f->setParameter(f, P_VOICE0 + 6, voicing(2));
     CHECK(KEPT(0, 16), "a voicing put versions back");
+#define VOICED(from, n) ({ int v_ = 1; for (int p = from; p < from + n; p++) v_ &= f->getParameter(f, P_VOICE0 + p) == voicing(1 + p % 3); v_; })
+#define ALL_VOICED() for (int p = 0; p < 16; p++) f->setParameter(f, P_VOICE0 + p, voicing(1 + p % 3))
+    ALL_VOICED();
     f->setParameter(f, P_ROW0, 1.0f);                           /* a Q-Link touch */
     f->setParameter(f, P_ROW0, f->getParameter(f, P_ROW0));     /* MPC's nudge: parameter 0's own value written back */
     CHECK(KEPT(0, 16), "a touch or a nudge of the top Rows dial put versions back");
+    CHECK(VOICED(0, 16), "a touch or a nudge of the top Rows dial put voicings back");
     for (int r = 0; r < 4; r++) {
         int h = 3 - r, z = (int)(f->getParameter(f, P_ROW0 + r) * ROW_TAKES);
         SET_ALL();
+        ALL_VOICED();
         g_nauto = 0;
         set(f, P_ROW0 + r, (z + 1) % ROW_TAKES, ROW_TAKES);
         block(f);
         int sent_back = 1;
         for (int p = h * 4; p < h * 4 + 4; p++) sent_back &= reported(P_VER0 + p, zone_mid(0, VER_CODES));
+        /* since 1.1 its voicings go back too, and MPC is told */
+        int back = 1;
+        for (int p = h * 4; p < h * 4 + 4; p++) back &= f->getParameter(f, P_VOICE0 + p) == 0.5f && reported(P_VOICE0 + p, 0.5f) && !strpbrk(display(f, P_VOICE0 + p), "+-");
+        CHECK(back && VOICED(0, h * 4) && VOICED(h * 4 + 4, 12 - h * 4), "Row %d's new take: its voicings back %d, others kept %d", r + 1, back,
+              VOICED(0, h * 4) && VOICED(h * 4 + 4, 12 - h * 4));
         CHECK(CLEARED(h * 4, 4) && KEPT(0, h * 4) && KEPT(h * 4 + 4, 12 - h * 4) && sent_back, "Row %d's new take: versions %d %d %d %d, others kept %d",
               r + 1, code_of(f, h * 4), code_of(f, h * 4 + 1), code_of(f, h * 4 + 2), code_of(f, h * 4 + 3), KEPT(0, h * 4) && KEPT(h * 4 + 4, 12 - h * 4));
     }
     static const int every[] = {P_GENRE, P_SIZE, P_BASS, P_DEV};
+    ALL_VOICED();
     for (int k = 0; k < 4; k++) {
         int i = every[k], zones = i == P_GENRE ? 7 : 3, z = (int)(f->getParameter(f, i) * zones);
         SET_ALL();
         set(f, i, (z + 1) % zones, zones);
         CHECK(CLEARED(0, 16), "param %d left a version on", i);
+        CHECK(VOICED(0, 16), "param %d put a voicing back", i);
     }
     f->dispatcher(f, effClose, 0, 0, NULL, 0);
     /* a restore: versions first, then the controls that would put them back, each a first value */
@@ -751,16 +848,18 @@ static void versions_resets(void) {
         h->dispatcher(h, effSetSampleRate, 0, 0, NULL, 44100.0f);
         static const int ctl[] = {P_GENRE, P_SIZE, P_BASS, P_DEV, P_ROW0, P_ROW0 + 1, P_ROW0 + 2, P_ROW0 + 3};
         if (order) for (int k = 0; k < 8; k++) h->setParameter(h, ctl[k], zone_mid(ctl[k] == P_GENRE ? 1 : ctl[k] < P_GENRE ? 5 : 2, ctl[k] == P_GENRE ? 7 : ctl[k] < P_GENRE ? ROW_TAKES : 3));
-        for (int p = 0; p < 16; p++) h->setParameter(h, P_VER0 + p, code_val[p]);
+        for (int p = 0; p < 16; p++) { h->setParameter(h, P_VER0 + p, code_val[p]); h->setParameter(h, P_VOICE0 + p, voicing(1 + p % 3)); }
         if (!order) for (int k = 0; k < 8; k++) h->setParameter(h, ctl[k], zone_mid(ctl[k] == P_GENRE ? 1 : ctl[k] < P_GENRE ? 5 : 2, ctl[k] == P_GENRE ? 7 : ctl[k] < P_GENRE ? ROW_TAKES : 3));
         int kept = 1;
-        for (int p = 0; p < 16; p++) kept &= code_of(h, p) == 1 + p % 12;
-        CHECK(kept, "a restore %s the versions put them back", order ? "with the controls before" : "with the controls after");
+        for (int p = 0; p < 16; p++) kept &= code_of(h, p) == 1 + p % 12 && h->getParameter(h, P_VOICE0 + p) == voicing(1 + p % 3);
+        CHECK(kept, "a restore %s the versions and voicings put them back", order ? "with the controls before" : "with the controls after");
         h->dispatcher(h, effClose, 0, 0, NULL, 0);
     }
 #undef SET_ALL
 #undef KEPT
 #undef CLEARED
+#undef VOICED
+#undef ALL_VOICED
 }
 
 /* Saved and reopened: MPC keeps each parameter's value and sends it back, in index order or any other, and every pad
@@ -840,10 +939,11 @@ static void versions_indices(void *old) {
         else if (i < P_VER0) snprintf(w, sizeof w, "%s", i == P_LEARN ? "Learn" : i == P_MAPROOT ? "Bank" : "Learned Scale");
         else if (i < P_FAM0) snprintf(w, sizeof w, "A%02d Version", i - P_VER0 + 1);
         else if (i < P_CELL0) snprintf(w, sizeof w, "%s", (const char *[]){"SUS", "COLOR", "FLIP"}[i - P_FAM0]);
-        else snprintf(w, sizeof w, "%s Cell", (const char *[]){"SUS", "COLOR", "FLIP"}[i - P_CELL0]);
+        else if (i < P_ARP) snprintf(w, sizeof w, "%s Cell", (const char *[]){"SUS", "COLOR", "FLIP"}[i - P_CELL0]);
+        else snprintf(w, sizeof w, "Arp %s", (const char *[]){"Pattern", "Rate", "Octaves", "Gate", "Hold"}[i - P_ARP]);
         if (strcmp(t, w)) { ok = 0; printf("  param %d is \"%s\", wants \"%s\"\n", i, t, w); }
     }
-    CHECK(ok, "the parameters are not 0.6's fifty followed by 0.7's");
+    CHECK(ok, "the parameters are not 0.6's fifty followed by 0.7's and 1.1's");
     if (old) {
         AEffect *(*old_entry)(audioMasterCallback) = (AEffect * (*)(audioMasterCallback)) dlsym(old, "VSTPluginMain");
         AEffect *o = old_entry(master);
@@ -852,7 +952,8 @@ static void versions_indices(void *old) {
             char a[64] = {0}, b[64] = {0};
             o->dispatcher(o, effGetParamName, i, 0, a, 0);
             f->dispatcher(f, effGetParamName, i, 0, b, 0);
-            same &= !strcmp(a, b) && o->getParameter(o, i) == f->getParameter(f, i) &&
+            /* Strum starts at Tight since 1.1, on a new instance only: a project brings its own back */
+            same &= !strcmp(a, b) && (i == P_STRUM ? f->getParameter(f, i) == zone_mid(1, 5) : o->getParameter(o, i) == f->getParameter(f, i)) &&
                     !!o->dispatcher(o, 26, i, 0, NULL, 0) == !!f->dispatcher(f, 26, i, 0, NULL, 0);   /* effCanBeAutomated */
         }
         CHECK(same, "0.6's fifty parameters differ in name, starting value or automation");
@@ -878,6 +979,7 @@ static void versions_none_is_06(void *old) {
         AEffect *x = both[k];
         x->dispatcher(x, effSetSampleRate, 0, 0, NULL, 44100.0f);
         for (int i = 0; i < NPARAMS_06; i++) if (i < P_CLASS0 || i >= P_LEARN) x->setParameter(x, i, x->getParameter(x, i));
+        set(x, P_STRUM, 0, 5);
         x->setParameter(x, P_MAPROOT, zone_mid(49, 129));
         x->setParameter(x, P_MAPSCALE, zone_mid(0, 9));
     }
@@ -932,6 +1034,383 @@ static void versions_none_is_06(void *old) {
     CHECK(presses_same, "a press sends something other than 0.6 sends");
     a->dispatcher(a, effClose, 0, 0, NULL, 0);
     b->dispatcher(b, effClose, 0, 0, NULL, 0);
+}
+
+/* ==== The arp (1.1) =============================================================================================
+ * arp.h itself is held to the notes Found OS and the Field play (arp_cases.h); the plugin to when they play. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#include "arp.h"
+#pragma GCC diagnostic pop
+#include "arp_cases.h"
+
+static void arp_patterns(void) {
+    for (int c = 0; c < 3; c++)
+        for (int m = 0; m < ARP_PATTERNS; m++) {
+            arp_t a;
+            arp_init(&a);
+            a.pattern = m;
+            a.octaves = ARP_CASES[c].octaves;
+            for (int k = 0; k < 5; k++) if (ARP_CASES[c].pressed[k]) arp_down(&a, ARP_CASES[c].pressed[k], 100);
+            int bad = -1, vel;
+            for (int k = 0; k < 32 && bad < 0; k++) if (arp_next(&a, &vel) != ARP_CASES[c].runs[m][k]) bad = k;
+            CHECK(bad < 0, "%s, chord %d: note %d is not the Field's", ARP_WORD[m + 1], c, bad);
+        }
+    for (int m = 0; m < ARP_PATTERNS; m++)
+        for (int span = 1; span <= ARP_SPAN; span++) {
+            uint8_t r[4 * ARP_SPAN], heard[ARP_SPAN] = {0};
+            int n = arp_round(m, span, r), all = 1;
+            if (m == 6 || m > 22) { CHECK(!n, "%s has a round", ARP_WORD[m + 1]); continue; }
+            for (int k = 0; k < n; k++) if (r[k] < span) heard[r[k]] = 1; else all = 0;
+            for (int k = 0; k < span; k++) all &= heard[k];
+            CHECK(all && n <= 248, "%s over %d notes misses one, or runs %d long", ARP_WORD[m + 1], span, n);
+        }
+}
+
+static double g_tempo = 120;
+/* The sequence, `n` blocks from `ppq`: its position moves on by itself, and a loop comes round wherever a block ends. */
+static double roll(AEffect *f, double ppq, int n, double loop) {
+    for (; n > 0; n--) {
+        g_time.ppqPos = ppq;
+        g_time.tempo = g_tempo;
+        g_time.flags = 1 << 1 | 1 << 9 | 1 << 10;
+        g_time_on = 1;
+        block(f);
+        ppq += 256 * g_tempo / 60 / 44100;
+        if (loop > 0 && ppq >= loop) ppq -= loop;
+    }
+    return ppq;
+}
+static void still(void) { g_time.flags = 1 << 10; g_time.tempo = g_tempo; g_time_on = 1; }
+
+/* What a test hears: every on has its off, never two at once while the arp plays. */
+typedef struct { int ons, offs, hung, twice, stray; } heard_t;
+static heard_t hear(void) {
+    const sent_t *s;
+    int n = sent(&s), on[128] = {0}, now = 0;
+    heard_t h = {0};
+    for (int i = 0; i < n; i++) {
+        if (s[i].on) { h.ons++; if (now) h.twice++; if (!on[s[i].note]) now++; on[s[i].note] = 1; }
+        else { h.offs++; if (!on[s[i].note]) h.stray++; else { on[s[i].note] = 0; now--; } }
+    }
+    h.hung = now;
+    return h;
+}
+static uint64_t now_in(AEffect *f) {   /* the plugin's own sample count, read off a press with the arp off */
+    const sent_t *s;
+    clear();
+    midi(f, 0x90, PAD_NOTE[0], 33, 0);
+    uint64_t t = sent(&s) ? s[0].at : 0;
+    midi(f, 0x80, PAD_NOTE[0], 64, 0);
+    blocks(f, 20);
+    clear();
+    return t + 20 * 256;
+}
+static int only(const uint8_t *m, int n, unsigned long long from) {   /* every note struck since `from` is one of these */
+    const sent_t *s;
+    int k = sent(&s), ok = 1;
+    for (int i = 0; i < k; i++) if (s[i].on && s[i].at >= from) ok &= memchr(m, s[i].note, n) != NULL;
+    return ok;
+}
+static unsigned long long last_at(void) { const sent_t *s; int n = sent(&s); return n ? s[n - 1].at : 0; }
+
+static void arp_plays(void) {
+    static const double A_QUARTER[10] = {1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24};
+    const sent_t *s;
+    AEffect *f = fresh_learned();
+    uint8_t m[8], m2[8];
+    int d[8];
+    char t[64];
+    /* a new instance: off, at the Field's settings, and the host is never asked for the time while it is */
+    CHECK(!strcmp(display(f, P_ARP), "Off") && !strcmp(display(f, P_RATE), "1/16") && !strcmp(display(f, P_OCTS), "1") &&
+          !strcmp(display(f, P_GATE), "60%") && !strcmp(display(f, P_HOLD), "Off"), "the arp starts at %s, %s, %s, %s, Hold %s",
+          display(f, P_ARP), display(f, P_RATE), display(f, P_OCTS), display(f, P_GATE), display(f, P_HOLD));
+    g_time_asked = 0;
+    CHECK(plays_pad(f, PAD_NOTE[3], 3) && !g_time_asked, "with the arp off a press is not the chord, or the host was asked the time");
+    for (int i = P_ARP; i < NPARAMS; i++) CHECK(f->dispatcher(f, 26, i, 0, NULL, 0), "%d can't be automated", i);
+
+    /* stopped: the first note at once, the rest counted from it, each as long as its gate; with no clock at all, 120 */
+    set(f, P_ARP, 1, 26);
+    block(f);
+    for (int r = 0; r < 10; r++) for (int g = 0; g < 20; g += g ? 8 : 3) for (int host = 0; host < 2; host++) {
+        g_tempo = 97.3;
+        still();
+        g_time_on = host;
+        set(f, P_RATE, r, 10);
+        set(f, P_GATE, g, 20);
+        block(f);
+        if (!host) { AEffect *x = fresh_learned(); f->dispatcher(f, effClose, 0, 0, NULL, 0); f = x; set(f, P_ARP, 1, 26); set(f, P_RATE, r, 10); set(f, P_GATE, g, 20); block(f); }
+        double each = 44100 * 60 / (host ? 97.3 : 120) / A_QUARTER[r], held = (g + 1) / 20.0 * each, least = 44100 * 60 / (host ? 97.3 : 120) / 96;
+        int nd = distinct(m, notes_of(f, 5, m), d), ok = 1, n;
+        clear();
+        midi(f, 0x90, PAD_NOTE[5], 88, 77);
+        blocks(f, (int)(each * 9 / 256) + 2);
+        n = sent(&s);
+        unsigned long long t0 = n ? s[0].at : 0, on_at = 0;
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            if (s[i].on) { ok &= s[i].note == d[k % nd] && s[i].vel == 88 && fabs((double)s[i].at - (double)t0 - k * each) <= 1.01; on_at = s[i].at; k++; }
+            else ok &= fabs((double)(s[i].at - on_at) - (held < least ? least : held)) <= 1.01;
+        }
+        CHECK(ok && k >= 9 && t0 % 256 == 77, "stopped, %s at gate %d, %s: %d notes, right %d, the first %llu into its block", display(f, P_RATE), g, host ? "97.3" : "no clock", k, ok, t0 % 256);
+        midi(f, 0x80, PAD_NOTE[5], 64, 0);
+        blocks(f, (int)(each / 256) + 3);
+        heard_t h = hear();
+        CHECK(!h.hung && !h.twice && !h.stray, "stopped, %s: %d hung, %d at once, %d stray", display(f, P_RATE), h.hung, h.twice, h.stray);
+    }
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+
+    /* playing: on the sequence's grid from wherever it is, a count-in before bar 1 included, whatever the block */
+    static const double from[] = {0, -3.977, 12.3333, 1000.01};
+    for (int r = 0; r < 10; r++) for (int w = 0; w < 4; w++) {
+        f = fresh_learned();
+        still();
+        uint64_t t = now_in(f);
+        set(f, P_ARP, 1, 26);
+        set(f, P_RATE, r, 10);
+        g_tempo = 131.7;
+        double rate = g_tempo / 60 / 44100, ppq = roll(f, from[w], 7, 0);
+        midi(f, 0x90, PAD_NOTE[9], 70, 100);
+        clear();
+        int nb = (int)(6 / A_QUARTER[r] / rate / 256) + 2;
+        roll(f, ppq, nb, 0);
+        int n = sent(&s), k = 0, ok = 1;
+        double first = ceil((from[w] + (7 * 256 + 100) * rate) * A_QUARTER[r] - 1e-6);
+        for (int i = 0; i < n; i++) if (s[i].on) {
+            double at = (from[w] + (double)(s[i].at - t) * rate) * A_QUARTER[r];
+            ok &= at > first + k - 1e-5 && at < first + k + 1.5 * rate * A_QUARTER[r];
+            k++;
+        }
+        CHECK(ok && k >= 5, "playing from %.3f, %s: %d notes, on the grid %d", from[w], display(f, P_RATE), k, ok);
+        f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    }
+
+    /* a loop that comes round inside a block: every step once a pass, none doubled and none lost */
+    for (int r = 0; r < 10; r++) {
+        f = fresh_learned();
+        set(f, P_ARP, 1, 26);
+        set(f, P_RATE, r, 10);
+        g_tempo = 120;
+        midi(f, 0x90, PAD_NOTE[9], 70, 0);
+        clear();
+        double ppq = 0;
+        const int passes = 12, nb = (int)(passes * 2 / (256 * 120.0 / 60 / 44100));
+        roll(f, ppq, nb, 2);
+        int n = sent(&s), k = 0, close = 0;
+        unsigned long long was = 0;
+        double each = 22050 / A_QUARTER[r];
+        for (int i = 0; i < n; i++) if (s[i].on) { if (k && s[i].at - was < each * 0.45) close++; was = s[i].at; k++; }
+        /* 1/64 and faster run shorter than what MPC's blocks overshoot, so a step in a pass can fall in the seam */
+        int want = (int)(passes * 2 * A_QUARTER[r]), slack = r < 8 ? 1 : passes + 1;
+        CHECK(abs(k - want) <= slack && !close, "a loop at %s: %d notes, wants %d, %d too close", display(f, P_RATE), k, want, close);
+        f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    }
+
+    /* started a hair past a step, that step still plays, at once; further in, the next one is waited for */
+    for (int w = 0; w < 2; w++) {
+        f = fresh_learned();
+        still();
+        g_time.tempo = g_tempo = 120;
+        set(f, P_ARP, 1, 26);
+        set(f, P_RATE, 0, 10);
+        midi(f, 0x90, PAD_NOTE[9], 70, 0);
+        clear();
+        blocks(f, 65);   /* 16,640 samples: three quarters of the way to the next */
+        int struck = hear().ons;
+        clear();
+        roll(f, w ? 4.3 : 4.03, 1, 0);
+        CHECK(struck == 1 && hear().ons == !w, "started at %s: %d notes at once", w ? "4.3" : "4.03", hear().ons);
+        f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    }
+
+    /* octaves, As Played under a strum's Direction, and velocities kept, 127 sent as 126 */
+    f = fresh_learned();
+    still();
+    set(f, P_ARP, 24, 26);
+    set(f, P_STRUM, 4, 5);
+    set(f, P_DIR, 1, 5);
+    block(f);
+    int nm = distinct(m, notes_of(f, 5, m), d), ok = 1, k = 0;
+    midi(f, 0x90, PAD_NOTE[5], 127, 0);
+    blocks(f, 120);   /* the strum is in */
+    set(f, P_OCTS, 1, 4);
+    midi(f, 0x80, PAD_NOTE[5], 64, 0);
+    blocks(f, 40);
+    set(f, P_STRUM, 0, 5);
+    clear();
+    midi(f, 0x90, PAD_NOTE[5], 127, 0);
+    blocks(f, 8 * 22 * 2);
+    int n = sent(&s);
+    for (int i = 0; i < n; i++) if (s[i].on) { ok &= s[i].note == d[nm - 1 - k % nm] + 12 * (k / nm % 2) && s[i].vel == 126; k++; }
+    CHECK(ok && k > 2 * nm, "As Played, Down, two octaves: %d notes, right %d", k, ok);
+    /* a pad at Full Level on a note the arp has just played is a press, and the arp's own note coming back is not */
+    {
+        int p = -1, heard = 0;
+        for (int i = n - 1; i >= 0 && p < 0; i--) if (s[i].on) for (int q = 0; q < 16; q++) if (PAD_NOTE[q] == s[i].note) p = q;
+        for (int turn = 0; p >= 0 && turn < 2; turn++) {
+            for (int g = 0; g < 400; g++) { clear(); block(f); int j = sent(&s), hit = 0; for (int i = 0; i < j; i++) hit |= s[i].on && s[i].note == PAD_NOTE[p]; if (hit) { heard = 1; break; } }
+            int before = frame_of(f, 0);
+            midi(f, 0x80, PAD_NOTE[5], 64, 0);
+            midi(f, 0x90, PAD_NOTE[p], turn ? 127 : 126, 0);
+            block(f);
+            CHECK((frame_of(f, 0) != 0) == turn, "%s was taken as %s (%d)", turn ? "a press at 127" : "the arp's note coming back", turn ? "an echo" : "a press", before);
+            midi(f, 0x80, PAD_NOTE[p], turn ? 64 : 0, 0);
+            if (!turn) { midi(f, 0x90, PAD_NOTE[5], 127, 0); }
+        }
+        CHECK(p >= 0 && heard, "no pad shares a note with the arp, so the echo went untested");
+    }
+    blocks(f, 60);
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+
+    /* Hold */
+    f = fresh_learned();
+    still();
+    set(f, P_ARP, 1, 26);
+    f->setParameter(f, P_HOLD, 1.0f);
+    int a = notes_of(f, 2, m), b = notes_of(f, 7, m2);
+    clear();
+    midi(f, 0x90, PAD_NOTE[2], 80, 0);
+    blocks(f, 30);
+    midi(f, 0x80, PAD_NOTE[2], 64, 0);
+    blocks(f, 200);
+    n = hear().ons;
+    CHECK(n > 8 && only(m, a, 0), "Hold: %d notes after the release", n);
+    unsigned long long then = last_at();
+    midi(f, 0x90, PAD_NOTE[7], 80, 0);   /* the next chord takes over */
+    blocks(f, 100);
+    CHECK(only(m2, b, then + 1) && hear().ons > n + 3, "Hold: the next chord did not take over");
+    midi(f, 0x90, PAD_NOTE[2], 80, 0);   /* pressed with the last still down, it joins */
+    midi(f, 0x80, PAD_NOTE[7], 64, 0);
+    blocks(f, 5);
+    clear();
+    blocks(f, 200);
+    CHECK(!only(m2, b, 0) && !only(m, a, 0), "Hold: a chord pressed beside another did not join it");
+    f->setParameter(f, P_HOLD, 0.0f);    /* the one still down stays, the kept one goes */
+    blocks(f, 25);
+    clear();
+    blocks(f, 100);
+    CHECK(hear().ons > 3 && only(m, a, 0), "Hold off dropped the wrong chord");
+    f->setParameter(f, P_HOLD, 1.0f);
+    midi(f, 0x80, PAD_NOTE[2], 64, 0);
+    blocks(f, 50);
+    f->setParameter(f, P_HOLD, 0.0f);
+    blocks(f, 50);
+    clear();
+    blocks(f, 100);
+    CHECK(!sent(&s), "Hold off left the arp playing");
+    /* a voicing turned under Hold lets go of the old notes */
+    f->setParameter(f, P_HOLD, 1.0f);
+    midi(f, 0x90, PAD_NOTE[2], 80, 0);
+    blocks(f, 30);
+    f->setParameter(f, P_VOICE0 + 2, voicing(2));
+    a = notes_of(f, 2, m);
+    clear();
+    blocks(f, 200);
+    CHECK(only(m, a, 0) && hear().ons > 5, "a voicing turned under Hold kept the old notes");
+    /* closed mid-note, the note ends */
+    for (int g = 0; g < 200; g++) { clear(); block(f); if (hear().hung) break; }
+    CHECK(hear().hung == 1, "no note sounding to close on");
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    CHECK(!hear().hung, "closed with a note hanging");
+
+    /* turned on and off under a held chord */
+    f = fresh_learned();
+    still();
+    a = distinct(m, notes_of(f, 6, m), d);
+    clear();
+    midi(f, 0x90, PAD_NOTE[6], 80, 0);
+    blocks(f, 10);
+    set(f, P_ARP, 3, 26);
+    blocks(f, 100);
+    n = sent(&s);
+    CHECK(hear().hung <= 1 && hear().ons > notes_of(f, 6, m) + 3, "the arp on under a held chord left %d sounding", hear().hung);
+    set(f, P_ARP, 0, 26);
+    block(f);
+    CHECK(hear().hung == a, "the arp off under a held chord: %d sounding, wants its %d", hear().hung, a);
+    midi(f, 0x80, PAD_NOTE[6], 64, 0);
+    blocks(f, 10);
+    CHECK(!hear().hung && !hear().stray, "then let go: %d hang", hear().hung);
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+
+    /* saved and reopened, in either order; and a project from 1.0, which holds none of it, has no arp */
+    for (int order = 0; order < 2; order++) {
+        AEffect *h = entry(master);
+        static const float v[5] = {17.5f / 26, 7.5f / 10, 2.5f / 4, 19.5f / 20, 1.0f};
+        for (int i = 0; i < 5; i++) { int j = order ? 4 - i : i; h->setParameter(h, P_ARP + j, v[j]); }
+        block(h);
+        snprintf(t, sizeof t, "%s %s %s %s %s", display(h, P_ARP), display(h, P_RATE), display(h, P_OCTS), display(h, P_GATE), display(h, P_HOLD));
+        CHECK(!strcmp(t, "Skip Down 1/32T 3 100% On") && h->getParameter(h, P_HOLD) == 1.0f && h->getParameter(h, P_RATE) == v[1], "reopened on \"%s\"", t);
+        g_nauto = 0;
+        h->setParameter(h, P_ARP, 0.0f);   /* a Q-Link touch */
+        block(h);
+        CHECK(!strcmp(display(h, P_ARP), "Skip Down") && reported(P_ARP, v[0]), "a touch on Pattern was taken");
+        h->dispatcher(h, effClose, 0, 0, NULL, 0);
+        h = entry(master);
+        for (int i = 0; i < NPARAMS_10; i++) h->setParameter(h, i, h->getParameter(h, i));
+        CHECK(!strcmp(display(h, P_ARP), "Off"), "a 1.0 project opened with the arp on");
+        h->dispatcher(h, effClose, 0, 0, NULL, 0);
+    }
+}
+
+static uint32_t g_dice = 12345;
+static int R(int n) { g_dice = g_dice * 1664525u + 1013904223u; return (int)((g_dice >> 8) % (unsigned)n); }
+
+/* Anything at all, for a long while: never two notes at once, no stray off, and silence once it is let go. */
+static void arp_anything(void) {
+    AEffect *f = fresh_learned();
+    for (int round = 0; round < 60; round++) {
+        clear();
+        double ppq = R(8);
+        g_tempo = 60 + R(140);
+        int down[16] = {0};
+        set(f, P_STRUM, R(5), 5);
+        set(f, P_HUM, R(5), 5);
+        for (int k = 0; k < 160; k++) {
+            int p = R(16);
+            if (!R(3)) { if (down[p]) midi(f, 0x80, PAD_NOTE[p], 64, R(256)); else midi(f, 0x90, PAD_NOTE[p], 1 + R(127), R(256)); down[p] = !down[p]; }
+            switch (R(40)) {
+            case 0: set(f, P_ARP, R(26), 26); break;
+            case 1: set(f, P_RATE, R(10), 10); break;
+            case 2: set(f, P_OCTS, R(4), 4); break;
+            case 3: set(f, P_GATE, R(20), 20); break;
+            case 4: f->setParameter(f, P_HOLD, (float)R(2)); break;
+            case 5: f->setParameter(f, P_VOICE0 + p, voicing(R(9) - 4)); break;
+            case 6: tap(f, R(3)); break;
+            case 7: ppq = R(32) / 4.0; break;
+            }
+            if (round % 3) ppq = roll(f, ppq, 1, round % 3 == 1 ? 4 : 0);
+            else { still(); block(f); }
+        }
+        f->setParameter(f, P_HOLD, 0.0f);
+        still();
+        block(f);
+        for (int p = 0; p < 16; p++) midi(f, 0x80, PAD_NOTE[p], 64, 0);
+        blocks(f, 400);
+        heard_t h = hear();
+        CHECK(!h.hung && !h.stray && h.ons, "round %d: %d notes, %d hang, %d stray", round, h.ons, h.hung, h.stray);
+    }
+    /* with the arp on throughout, one note at a time */
+    set(f, P_ARP, 1, 26);
+    block(f);
+    clear();
+    for (int k = 0; k < 3000; k++) {
+        if (!R(6)) midi(f, R(2) ? 0x90 : 0x80, PAD_NOTE[R(16)], 1 + R(127), R(256));
+        if (!R(50)) set(f, P_ARP, 1 + R(25), 26);
+        if (!R(50)) set(f, P_RATE, R(10), 10);
+        if (!R(90)) f->setParameter(f, P_HOLD, (float)R(2));
+        block(f);
+    }
+    heard_t h = hear();
+    CHECK(!h.twice && !h.stray && h.hung <= 1 && h.ons > 300, "the arp on: %d notes, %d at once, %d stray", h.ons, h.twice, h.stray);
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+}
+
+static void arp_all(void) {
+    arp_patterns();
+    arp_plays();
+    arp_anything();
+    g_time_on = 0;
 }
 
 int main(int argc, char **argv) {
@@ -992,6 +1471,7 @@ int main(int argc, char **argv) {
     /* Learn C major from 48, the layout the One+ measured, so the pad tests below read the pads as 0.1
      * to 0.5 did; then put the chords back on A natural minor. Key and Scale are read-outs on the page,
      * but MPC can still write them (a restore, automation), and they set the chords. */
+    set(e, P_STRUM, 0, 5);               /* a restore too: most of this test wants a block chord */
     e->setParameter(e, P_LEARN, 0.0f);   /* the restore */
     learn(e, 48, 0);
     CHECK(!strcmp(display(e, P_KEY), "C") && !strcmp(display(e, P_SCALE), "Major") && !strcmp(display(e, P_LEARN), "Learned") &&
@@ -1630,6 +2110,7 @@ int main(int argc, char **argv) {
         f->dispatcher(f, effSetSampleRate, 0, 0, NULL, 44100.0f);
         for (int i = 0; i < NPARAMS; i++)
             if (i < P_CLASS0 || i >= P_LEARN) f->setParameter(f, i, f->getParameter(f, i));   /* a new project's restore */
+        set(f, P_STRUM, 0, 5);
         blocks(f, 2);
         CHECK(!strcmp(display(f, P_LEARN), "Tap to learn"), "Learn starts on %s", display(f, P_LEARN));
 
@@ -1724,7 +2205,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < NPARAMS; i++) {
             if (i >= P_CLASS0 && i < P_LEARN) continue;
             float v = i == P_LEARN ? 1.0f : i == P_MAPROOT ? zone_mid(57, 129) : i == P_MAPSCALE ? zone_mid(1, 9) :
-                      i == P_KEY ? zone_mid(8, 12) : h->getParameter(h, i);
+                      i == P_KEY ? zone_mid(8, 12) : i == P_STRUM ? zone_mid(0, 5) : h->getParameter(h, i);
             h->setParameter(h, i, v);
         }
         block(h);
@@ -1745,10 +2226,12 @@ int main(int argc, char **argv) {
     /* ---- Render versions (0.7) ---- */
     versions_none_is_06(old);
     versions_taps();
+    voicing_heard_while_held();
     versions_first_tap();
     versions_resets();
     versions_saved();
     versions_every_chord();
+    arp_all();
 
     e->dispatcher(e, effClose, 0, 0, NULL, 0);
     printf(fails ? "%d FAILED\n" : "all checks passed\n", fails);
