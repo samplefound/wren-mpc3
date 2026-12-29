@@ -93,7 +93,7 @@ enum { effFlagsCanReplacing = 1 << 4, effFlagsIsSynth = 1 << 8 };
 #define PLUG_NAME "Wren"
 #define PLUG_VENDOR "Sample Found"
 #define PLUG_UID 0x5346526e /* 'SFRn' */
-#define PLUG_VERSION 10101  /* 1.1.1: major x 10000 + minor x 100 + patch */
+#define PLUG_VERSION 10102  /* 1.1.2: major x 10000 + minor x 100 + patch */
 
 #include "engine.h"
 #include "versions.h"
@@ -322,7 +322,9 @@ enum { DIR_UP, DIR_DOWN, DIR_OUTIN, DIR_INOUT, DIR_RANDOM };
  * With the pattern Off none of this runs, and the host is never asked for the time: Wren plays exactly as 1.0 did. */
 #define ARP_LATE (8 / 96.0)     /* quarters */
 #define ARP_SHORTEST (1 / 96.0) /* quarters: the least a note is held, whatever the gate */
-#define ARP_VEL_MAX 126         /* a pad on Full Level sends 127 every time, so an arp note at 127 could pass for its echo */
+#define VEL_MAX 126             /* the loudest note Wren sends. A pad on Full Level sends 127 every time, so a note of ours at 127
+                                 * made the next real press of it look like our own coming back, and it was dropped. The arp has
+                                 * stopped here since 1.1 and the chords since 1.1.2 */
 #define ARP_IN 64               /* pad events a block can hold back for the arp's clock */
 
 /* A pad's chord as it plays: since 0.7 with the version it plays (0 as dealt) and how many each family offers it. A
@@ -351,6 +353,7 @@ typedef struct {
     char name[16][32];
     char rownum[4][32];         /* each page row's progression as numerals, the Rows dials' text */
     int size_touched, bass_touched;
+    int genre_was;              /* the genre Genre's first value replaced, + 1, until its next turn; 0 = none */
     eng_t eng;                  /* the settings the takes below were made for */
     int have_takes, ntakes[4];
     struct { eng_chord_t c[4]; } takes[4][ROW_TAKES];   /* per hardware row, its different rows in order */
@@ -360,6 +363,7 @@ typedef struct {
     int map_msg;                /* the learned layout as the message side knows it (map_pack), 0 = none */
     /* handoff to the audio side */
     pthread_mutex_t lock;
+    pthread_mutex_t edit;       /* one change at a time, whichever thread MPC sends it on (since 1.1.2) */
     table_t pending;
     int have_pending;
     /* Learn's handoffs, each one int read and written with __atomic: learn_on and map_req go from the
@@ -382,7 +386,8 @@ typedef struct {
     uint32_t replay_done;       /* the last replay request played (0.7) */
     int learn_k;
     uint8_t learn_notes[LEARN_PADS];
-    uint8_t pressed[128];       /* the pad each held incoming note pressed; 255 = none */
+    uint16_t pressed[128];      /* the pads each held incoming note pressed, a bit a pad: two banks can send one note */
+    uint8_t newest[128];        /* and the last of them */
     uint8_t unknown_logged[128];
     uint64_t echo_until[128];
     uint64_t now, burst_t0;
@@ -908,8 +913,25 @@ static int zone_of(float raw, int zones) {
     return z < 0 ? 0 : z > zones - 1 ? zones - 1 : z;
 }
 
+/* Size or Bass reads something other than the genre's own, so a person set it. This is read from the values themselves
+ * because the two flags below start clear in a reopened project, and until 1.1.2 the next Genre turn there moved both. A
+ * click that doesn't change the word counts for nothing, as it always has. When Genre's first value has just moved it off
+ * the genre a new instance starts on, Size and Bass may still stand where that genre put them, at the exact middle of its
+ * zones, and nobody set those. */
+static int own_zone(int i, int genre) { return i == P_SIZE ? ENG_GENRE[genre].size - 3 : ENG_GENRE[genre].bass; }
+static int by_hand(const rn_t *g, int i, int genre) {
+    if (g->zone[i] == own_zone(i, genre)) return 0;
+    return !g->genre_was || fabsf(g->raw[i] - (own_zone(i, g->genre_was - 1) + 0.5f) / 3) > 0.0005f;
+}
+
+static void set_param(rn_t *g, int32_t i, float n);
 static void setParameter(AEffect *e, int32_t i, float n) {
     rn_t *g = e->object;
+    pthread_mutex_lock(&g->edit);
+    set_param(g, i, n);
+    pthread_mutex_unlock(&g->edit);
+}
+static void set_param(rn_t *g, int32_t i, float n) {
     message_tick(g);
     if (i < 0 || i >= NPARAMS) return;
     n = clamp01(n);
@@ -978,6 +1000,7 @@ static void setParameter(AEffect *e, int32_t i, float n) {
         return;
     }
     int z = i >= P_VOICE0 ? (int)lroundf(n * 2 * VOICE_RANGE) : zone_of(n, zones_of(i));
+    const int from = g->zone[i];
     if (i < P_VOICE0) {
         if (g->end_was[i] == z + 1 && ms_now() - g->end_at[i] < END_MS) first = 1;   /* back from a false end: no turn */
         if (end) { g->end_was[i] = g->zone[i] + 1; g->end_at[i] = ms_now(); }
@@ -985,6 +1008,8 @@ static void setParameter(AEffect *e, int32_t i, float n) {
     }
     if (z == g->zone[i]) { g->need_display = 1; return; }
     g->zone[i] = z;
+    /* a first value moves neither Size nor Bass (below), so they may still stand where the genre before it put them */
+    if (first && i == P_GENRE && !g->genre_was) g->genre_was = from + 1;
     /* The web's genre picker sets the chord size and the bass to the genre's own, which is how it
      * teaches what a genre is, and stops doing it to either once that one has been moved by hand.
      * Not on a restore: MPC restores the knobs one at a time in no guaranteed order, and following
@@ -994,6 +1019,9 @@ static void setParameter(AEffect *e, int32_t i, float n) {
         if (i == P_BASS) g->bass_touched = 1;
         if (i == P_GENRE) {
             const genre_t *gd = &ENG_GENRE[z];
+            if (by_hand(g, P_SIZE, from)) g->size_touched = 1;
+            if (by_hand(g, P_BASS, from)) g->bass_touched = 1;
+            g->genre_was = 0;
             if (!g->size_touched) { g->zone[P_SIZE] = gd->size - 3; g->raw[P_SIZE] = (gd->size - 3 + 0.5f) / 3; g->report[P_SIZE] = 1; }
             if (!g->bass_touched) { g->zone[P_BASS] = gd->bass; g->raw[P_BASS] = (gd->bass + 0.5f) / 3; g->report[P_BASS] = 1; }
         }
@@ -1001,9 +1029,9 @@ static void setParameter(AEffect *e, int32_t i, float n) {
          * Deviation deal every row anew and put every pad back. Since 1.1 a row's new take puts its voicings back too, as
          * on every Wren: a voicing was dialed for the chord that has just gone. */
         if (i < P_GENRE) {
-            const int from = (3 - (i - P_ROW0)) * 4;
-            versions_off(g, from, 4);
-            for (int p = from; p < from + 4; p++)
+            const int pads = (3 - (i - P_ROW0)) * 4;
+            versions_off(g, pads, 4);
+            for (int p = pads; p < pads + 4; p++)
                 if (g->zone[P_VOICE0 + p] != VOICE_RANGE) set_own(g, P_VOICE0 + p, VOICE_RANGE);
         }
         else if (i == P_GENRE || i == P_SIZE || i == P_BASS || i == P_DEV) versions_off(g, 0, 16);
@@ -1128,7 +1156,7 @@ static void arp_strike(rn_t *g, uint64_t at) {
     int vel, note = arp_next(&g->arp, &vel);
     if (note < 0) return;
     arp_end(g, at);
-    send_on(g, note, vel > ARP_VEL_MAX ? ARP_VEL_MAX : vel, at);
+    send_on(g, note, vel > VEL_MAX ? VEL_MAX : vel, at);
     double held = (g->live.arp[P_GATE - P_ARP] + 1) / (double)ARP_GATES / ARP_A_QUARTER[g->live.arp[P_RATE - P_ARP]];
     g->arp_note = note;
     g->arp_struck = at;
@@ -1265,7 +1293,7 @@ static void press(rn_t *g, int pad, int from, int vel, uint64_t at) {
         }
         long lv = lround(vel * gm);
         v->note = c->notes[order[k]];
-        v->vel = (uint8_t)(lv < 1 ? 1 : lv > 127 ? 127 : lv);
+        v->vel = (uint8_t)(lv < 1 ? 1 : lv > VEL_MAX ? VEL_MAX : lv);
         v->on = at + (uint64_t)llround(dt * g->sr);
         v->off = NEVER;
         v->state = V_WAITING;
@@ -1297,10 +1325,10 @@ static void arp_settings(rn_t *g) {
     g->arp_t0 = g->now;
     g->arp_q0 = g->arp_from = 0;
     if (!(g->arp_speed > 0)) g->arp_speed = 120 / 60.0 / g->sr;
-    for (int p = 0; p < 16; p++) {
-        g->play[p].n = 0;
+    for (int p = 0; p < 16; p++) g->play[p].n = 0;   /* all of them first: a strike plays whatever is due on every pad, and until
+                                                      * 1.1.2 that could be a later pad's old note, which nothing then ended */
+    for (int p = 0; p < 16; p++)
         if (g->play[p].down) press(g, p, -1, g->play[p].vel ? g->play[p].vel : 100, g->now);
-    }
 }
 
 /* The arp's clock, at the top of each block: the sequence's position while MPC plays, its own while it doesn't. */
@@ -1414,14 +1442,19 @@ static void midi_in(rn_t *g, const unsigned char *d, uint64_t at) {
             if (!others) g->arp.renew = 1;
         }
         press(g, pad, note, vel, at);
-        g->pressed[note] = (uint8_t)pad;
+        g->pressed[note] |= (uint16_t)(1u << pad);
+        g->newest[note] = (uint8_t)pad;
     } else {
         /* Render's note-offs go out at velocity 0 and the pads' come in at 64 (measured), so a count
          * alone would let an echoed note-off swallow a pad's own release of the same note */
         if (g->echo_off[note] && vel == 0) { g->echo_off[note]--; return; }
-        int pad = g->pressed[note];
-        g->pressed[note] = 255;
-        if (pad != 255) release(g, pad, at);
+        /* a note held from two banks ends once for each pad, the newer first. Until 1.1.2 only the newer was kept, and the
+         * older one's chord stayed on */
+        unsigned held = g->pressed[note];
+        if (!held) return;
+        int pad = held >> g->newest[note] & 1 ? g->newest[note] : __builtin_ctz(held);
+        g->pressed[note] = (uint16_t)(held & ~(1u << pad));
+        release(g, pad, at);
     }
 }
 
@@ -1553,6 +1586,7 @@ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t v, void
             if (g->sounding[m] && !g->arp_on) port_send(g->port, 0, m, 0);   /* waiting notes simply never start */
         port_close(g->port);
         pthread_mutex_destroy(&g->lock);
+        pthread_mutex_destroy(&g->edit);
         logf_("closed");
         free(g);
         return 1;
@@ -1570,10 +1604,12 @@ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t v, void
         return 1;
     case effGetParamLabel: copy_str(p, "", 8); return 1;
     case effGetParamDisplay: {
+        char t[32] = "";
+        pthread_mutex_lock(&g->edit);
         message_tick(g);   /* MPC polls this on its own, which makes it the message side's clock */
+        if (idx >= 0 && idx < NPARAMS) param_display(g, idx, t, sizeof t);
+        pthread_mutex_unlock(&g->edit);
         if (idx < 0 || idx >= NPARAMS) return 0;
-        char t[32];
-        param_display(g, idx, t, sizeof t);
         copy_str(p, t, 24);
         /* Whether MPC ever asks for a pad's text is the first thing this build has to show. */
         if (!g->disp_logged[idx]) { g->disp_logged[idx] = 1; logf_("display %d asked: \"%s\"", idx, t); }
@@ -1594,6 +1630,11 @@ __attribute__((visibility("default"))) AEffect *VSTPluginMain(audioMasterCallbac
     g->master = master;
     g->sr = 44100;
     pthread_mutex_init(&g->lock, NULL);
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT);   /* MPC can send a change on its audio thread */
+    pthread_mutex_init(&g->edit, &a);
+    pthread_mutexattr_destroy(&a);
     for (int i = 0; i < NDIALS; i++) g->zone[i] = DIAL[i].start;
     for (int p = 0; p < 16; p++) { g->zone[P_VOICE0 + p] = VOICE_RANGE; g->cls[p] = -1; }
     for (int i = 0; i < NDIALS; i++) g->raw[i] = (g->zone[i] + 0.5f) / zones_of(i);
@@ -1610,7 +1651,6 @@ __attribute__((visibility("default"))) AEffect *VSTPluginMain(audioMasterCallbac
     g->last_pad = -1;
     g->built.replay_pad = -1;
     g->rng = ((uint32_t)time(NULL) ^ (uint32_t)(uintptr_t)g) | 1;
-    memset(g->pressed, 255, sizeof g->pressed);
     build(g);
     for (int i = 0; i < NPARAMS; i++) g->report[i] = 0;   /* nothing to correct before MPC has asked */
     for (int k = 0; k < 5; k++) g->built.arp[k] = g->zone[P_ARP + k];

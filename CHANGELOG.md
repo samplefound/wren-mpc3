@@ -2,6 +2,15 @@
 
 What changed in each version of Wren for MPC, newest first. It was Render until 0.8. The versions before 0.2 were test builds: they played chords captured from the web app rather than making their own.
 
+## 1.1.2 (2026-12-29)
+
+- **With Full Level on, two pads struck almost together both play.** Before, with Strum Off, the second could stay silent. Chord notes now stop at velocity 126, as the arp's do, so a chord at full force goes out at 126 where it was 127.
+- **Turning the arp's Pattern on or off during a strum no longer leaves a note sounding.** It happened about once in a thousand such turns.
+- **A Size or Bass you set yourself stays set after a project reopens.** Before, the next turn of Genre moved it. One set to what the genre picks anyway still follows Genre after reopening.
+- **A chord held across a pad bank change stops when you let go,** even if you also play the pad that sends the same note on the other bank.
+- **Two parts of the MPC can no longer change Wren's settings at the same moment.** Only a test ever forced it.
+- **Projects saved on 1.0 to 1.1.1 open on the same chords.**
+
 ## 1.1.1 (2026-12-29)
 
 - **Pads keep their SUS, COLOR, FLIP and voicing changes when a project reopens.** Before, a project saved with the top row's dial where it starts lost the changes on pads 13 to 16.

@@ -1511,6 +1511,166 @@ static void arp_all(void) {
     g_time_on = 0;
 }
 
+/* ==== 1.1.2's four fixes ==================================================================================== */
+static void second_chords(void) {   /* Full Level, Strum Off: two pads close together both play, every pair, and nothing goes out over 126 */
+    AEffect *f = fresh_learned();
+    set(f, P_STRUM, 0, 5);
+    const sent_t *s;
+    int lost = 0, loud = 0, off = 0;
+    for (int gap = 0; gap < 12; gap += 3) for (int a = 0; a < 16; a++) for (int b = 0; b < 16; b++) {
+        if (a == b) continue;
+        clear();
+        midi(f, 0x90, PAD_NOTE[a], 127, 0);
+        blocks(f, gap);
+        int n = sent(&s);
+        for (int i = 0; i < n; i++) loud += s[i].on && s[i].vel != 126;
+        clear();
+        midi(f, 0x90, PAD_NOTE[b], 127, 0);
+        int on = 0;
+        n = sent(&s);
+        for (int i = 0; i < n; i++) on += s[i].on;
+        lost += !on;
+        midi(f, 0x80, PAD_NOTE[a], 64, 0);
+        midi(f, 0x80, PAD_NOTE[b], 64, 0);
+        blocks(f, 20);
+    }
+    CHECK(!lost && !loud, "Full Level: %d second chords dropped, %d notes not at 126", lost, loud);
+    for (int v = 1; v < 127; v++) {   /* any softer press goes out as played */
+        clear();
+        midi(f, 0x90, PAD_NOTE[3], v, 0);
+        int n = sent(&s);
+        for (int i = 0; i < n; i++) off += s[i].on && s[i].vel != v;
+        midi(f, 0x80, PAD_NOTE[3], 64, 0);
+        blocks(f, 20);
+    }
+    CHECK(!off, "%d notes of presses under 127 went out at another velocity", off);
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+}
+static void arp_turned_mid_strum(void) {   /* Pattern turned on or off while eight strums roll, then every pad up: silence */
+    int left = 0, on_still = 0;
+    AEffect *f = fresh_learned();
+    still();
+    for (int round = 0; round < 3000; round++) {
+        int to = round & 1;
+        set(f, P_ARP, to ? 0 : 1, 26);
+        set(f, P_STRUM, 2 + round % 3, 5);
+        block(f);
+        clear();
+        for (int p = 0; p < 8; p++) { midi(f, 0x90, PAD_NOTE[p * 2], 90, p * 7); blocks(f, 1); }
+        blocks(f, round % 9);
+        set(f, P_ARP, to ? 1 : 0, 26);
+        block(f);
+        for (int p = 0; p < 8; p++) midi(f, 0x80, PAD_NOTE[p * 2], 64, 0);
+        blocks(f, 110);
+        left += hear().hung != 0;
+        clear();
+        blocks(f, 60);
+        on_still += hear().ons != 0;
+    }
+    CHECK(!left && !on_still, "Pattern turned under a strum: %d of 3000 left a note, %d left the arp playing", left, on_still);
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    g_time_on = 0;
+}
+/* Every genre with every Size and Bass, set by hand or left to the genre, saved, reopened as MPC does or in reverse, then
+ * Genre turned to each of the others: what a person set stays, and what Genre set follows it. So does a value set by hand to
+ * the genre's own, which a saved project can't tell apart, and one nudged without its word changing. */
+static void by_hand_kept(void) {
+    static const float at[3][2] = {{0.02f, 0.3f}, {0.35f, 0.64f}, {0.68f, 0.99f}};
+    int moved = 0, stuck = 0, chords = 0;
+    for (int ge = 0; ge < 7; ge++) for (int sz = -1; sz < 3; sz++) for (int bs = -1; bs < 3; bs++) for (int back = 0; back < 3; back++) {
+        AEffect *f = fresh_learned();
+        set(f, P_GENRE, (ge + 1) % 7, 7);
+        set(f, P_GENRE, ge, 7);
+        if (sz >= 0) f->setParameter(f, P_SIZE, at[sz][ge & 1]);
+        if (bs >= 0) f->setParameter(f, P_BASS, at[bs][ge & 1]);
+        float saved[NPARAMS];
+        snap_t was, is;
+        for (int i = 0; i < NPARAMS; i++) saved[i] = f->getParameter(f, i);
+        snapshot(f, &was);
+        AEffect *g;
+        if (back < 2) g = reopen_diff(saved, back);
+        else {
+            g = entry(master);
+            for (int i = NPARAMS - 1; i >= 0; i--)
+                if (i < P_CLASS0 || i == P_MAPROOT || i == P_MAPSCALE || (i >= P_VER0 && i < P_FAM0) || i >= P_CELL0 + 3) g->setParameter(g, i, saved[i]);
+        }
+        snapshot(g, &is);
+        for (int p = 0; p < 16; p++) chords += !same_pad(&was, &is, p);
+        if (back == 1) { float v = g->getParameter(g, P_GENRE); g->setParameter(g, P_GENRE, v > 0.5f ? 0 : 1); g->setParameter(g, P_GENRE, v); }   /* a touch first */
+        g->setParameter(g, P_GENRE, zone_mid(ge, 7) + 0.01f);   /* the turn's first click */
+        for (int k = 1; k < 7; k++) {
+            int to = (ge + k) % 7;
+            set(g, P_GENRE, to, 7);
+            float s = g->getParameter(g, P_SIZE), b = g->getParameter(g, P_BASS);
+            if (sz >= 0 && sz != GENRE_SIZE[ge] - 3) moved += s != saved[P_SIZE]; else stuck += s != zone_mid(GENRE_SIZE[to] - 3, 3);
+            if (bs >= 0 && bs != GENRE_BASS[ge]) moved += b != saved[P_BASS]; else stuck += b != zone_mid(GENRE_BASS[to], 3);
+        }
+        f->dispatcher(f, effClose, 0, 0, NULL, 0);
+        g->dispatcher(g, effClose, 0, 0, NULL, 0);
+    }
+    CHECK(!moved, "after reopening, Genre moved a Size or Bass set by hand %d times", moved);
+    CHECK(!stuck, "after reopening, a Size or Bass nobody set stopped following Genre %d times", stuck);
+    CHECK(!chords, "%d pads reopened on another chord", chords);
+    for (int click = 0; click < 2; click++) for (int re = 0; re < 2; re++) {     /* a stray click, 0.01 or 1/128, saved or not */
+        AEffect *f = fresh_learned();
+        f->setParameter(f, P_SIZE, f->getParameter(f, P_SIZE) + (click ? 0.01f : 1 / 128.0f));
+        f->setParameter(f, P_BASS, f->getParameter(f, P_BASS) + (click ? 0.01f : 1 / 128.0f));
+        if (re) {
+            float saved[NPARAMS];
+            for (int i = 0; i < NPARAMS; i++) saved[i] = f->getParameter(f, i);
+            AEffect *g = reopen_diff(saved, 0);
+            f->dispatcher(f, effClose, 0, 0, NULL, 0);
+            f = g;
+        }
+        f->setParameter(f, P_GENRE, f->getParameter(f, P_GENRE) + 0.01f);   /* the turn's first click */
+        set(f, P_GENRE, 1, 7);
+        CHECK(!strcmp(display(f, P_SIZE), "9th") && !strcmp(display(f, P_BASS), "Chord tone"),
+              "a stray click on Size and Bass, then Gospel: %s, %s", display(f, P_SIZE), display(f, P_BASS));
+        f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    }
+    /* a false end on a Genre never moved, then a turn straight to another: still a turn, and both follow */
+    AEffect *f = entry(master);
+    f->setParameter(f, P_GENRE, 1.0f);
+    set(f, P_GENRE, 1, 7);
+    CHECK(!strcmp(display(f, P_SIZE), "9th") && !strcmp(display(f, P_BASS), "Chord tone"), "a touch, then Gospel: %s, %s", display(f, P_SIZE), display(f, P_BASS));
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+}
+/* A15 and A16 send what A01 and A02 of the next bank do. One note held as both ends both, in either order, the arp on or off. */
+static void one_note_two_banks(void) {
+    AEffect *f = fresh_learned();
+    still();
+    for (int arp = 0; arp < 2; arp++) for (int k = 0; k < 2; k++) for (int again = 0; again < 2; again++) {
+        set(f, P_ARP, arp, 26);
+        blocks(f, 4);
+        plays_nothing(f, PAD_NOTE[4]);                  /* the first bank */
+        int note = PAD_NOTE[14 + k], mid = PAD_NOTE[4] + 24;
+        blocks(f, 40);
+        clear();
+        midi(f, 0x90, note, 90, 0);
+        blocks(f, 30);
+        midi(f, 0x90, mid, 91, 0);                      /* the next bank */
+        blocks(f, 30);
+        midi(f, 0x80, mid, 64, 0);
+        blocks(f, 30);
+        midi(f, 0x90, note, 92, 0);
+        blocks(f, 30);
+        midi(f, 0x80, note, 64, 0);
+        blocks(f, 30);
+        if (again) { midi(f, 0x90, note, 93, 0); blocks(f, 30); midi(f, 0x80, note, 64, 0); blocks(f, 30); }
+        heard_t h = hear();
+        CHECK(arp || h.hung, "the first of two pads up ended both chords");
+        midi(f, 0x80, note, 64, 0);
+        blocks(f, 60);
+        h = hear();
+        CHECK(!h.hung && !h.stray, "note %d held from two banks, arp %d: %d notes left on", note, arp, h.hung);
+        clear();
+        blocks(f, 60);
+        CHECK(!hear().ons, "note %d held from two banks: the arp plays on", note);
+    }
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    g_time_on = 0;
+}
+
 int main(int argc, char **argv) {
     void *so = dlopen(argc > 1 ? argv[1] : "./build/render-test.so", RTLD_NOW);
     if (!so) { printf("dlopen: %s\n", dlerror()); return 2; }
@@ -1674,7 +1834,6 @@ int main(int argc, char **argv) {
                     CHECK(ok, "genre %d size %d bass %d: A%02d has %d chord notes", ge, cap, bs, p + 1, n);
                 }
             }
-    (void)GENRE_SIZE; (void)GENRE_BASS;
 
     /* the same knobs give the same chords, in a fresh instance too (restored with the learned layout,
      * as a project is, or its pads would read blank) */
@@ -2331,6 +2490,10 @@ int main(int argc, char **argv) {
     versions_saved();
     versions_every_chord();
     arp_all();
+    second_chords();
+    arp_turned_mid_strum();
+    by_hand_kept();
+    one_note_two_banks();
 
     e->dispatcher(e, effClose, 0, 0, NULL, 0);
     printf(fails ? "%d FAILED\n" : "all checks passed\n", fails);

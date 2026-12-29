@@ -38,7 +38,7 @@ from neon import GROUND, INK, live  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "vst", "build", "skin", "Sample Found - VST - Wren")
 STOCK = "/usr/share/Akai/Content/Synths"
-VERSION = "1.1.1.0"
+VERSION = "1.1.2.0"
 
 
 def argb(hex_rgb):

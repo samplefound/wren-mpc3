@@ -15,7 +15,7 @@ It runs on a stock MPC with MPC OS 3.10.1 or later: switch on two preferences an
 
 ## What it needs
 
-- **An MPC on MPC OS 3.10.1 or later.** Wren 1.1.1 was tested on an MPC Live III on MPC OS 3.11.0, which takes the 64-bit build. The 32-bit build is in the same folder, for the MPC One, One+, Live, Live II, X, Key and Force. The version before, 1.1.0, ran on an MPC One+ on 3.11.0, and 1.1.1 hasn't been tried there yet. No other model has been tried. The MPC Sample loads effects only, so Wren does not run on it.
+- **An MPC on MPC OS 3.10.1 or later.** Wren 1.1.2 was tested on an MPC Live III on MPC OS 3.11.0, which takes the 64-bit build. The 32-bit build is in the same folder, for the MPC One, One+, Live, Live II, X, Key and Force. An earlier version, 1.1.0, ran on an MPC One+ on 3.11.0, and 1.1.2 hasn't been tried there yet. No other model has been tried. The MPC Sample loads effects only, so Wren does not run on it.
 - An instrument for Wren to play: a keygroup program, or a plugin instrument, on a track of its own.
 
 ## Install
@@ -122,7 +122,7 @@ The first tab, in the same look as Frank × MPC, on four Q-Link banks. The Arp t
 | Control | Q-Link bank | What it does |
 |---|---|---|
 | Rows | 1 | One dial per row of pads, beside it. With all four at their first position, the grid is exactly one press of New chords on the web app; turning a dial steps its row through the next different progressions the web app makes, 20 positions. A narrow setting has only a few, and past the last they come round again |
-| Genre | 2 | Ambient, Gospel, House, Lo-fi / Boom Bap, Neo-Soul / R&B, Pop / Rock, Trap. Each has its own progressions, chord vocabulary and voicing, and sets Size and Bass to its own until you set either yourself. A project you open again keeps its Size and Bass, but the next turn of Genre moves both, even if you had set them yourself |
+| Genre | 2 | Ambient, Gospel, House, Lo-fi / Boom Bap, Neo-Soul / R&B, Pop / Rock, Trap. Each has its own progressions, chord vocabulary and voicing, and sets Size and Bass to its own until you set either to something else yourself, which stays set when you open the project again |
 | Size | 2 | Triad, 7th or 9th |
 | Deviation | 2 | Tight, Balanced or Loose: how far the chords stray from the genre's signature shapes |
 | Bass | 2 | Off, Root, or Chord tone, which makes slash chords |
@@ -136,7 +136,7 @@ The first tab, in the same look as Frank × MPC, on four Q-Link banks. The Arp t
 | Octave | 4 | -1, 0 or +1: gets you in the ballpark, and a pad's voicing does the rest |
 | SUS, COLOR, FLIP | | Touch only, in the header: hold a pad and tap one to step that pad through other versions of its chord (see Versions) |
 
-Every setting, pad voicings and versions included, is a plugin parameter, which MPC saves with the project. In 1.1.0, a project saved with the top row's dial at its starting place lost the voicings and versions on pads 13 to 16 when it reopened. It sends on MIDI channel 1, at the velocity you hit the pad. Letting go stops the chord, and the arp too unless Hold is on; a strum still rolling out finishes, each late note held as long as you held the pad. Touching a Q-Link without turning it changes nothing.
+Every setting, pad voicings and versions included, is a plugin parameter, which MPC saves with the project. In 1.1.0, a project saved with the top row's dial at its starting place lost the voicings and versions on pads 13 to 16 when it reopened. It sends on MIDI channel 1, at the velocity you hit the pad, up to 126. Letting go stops the chord, and the arp too unless Hold is on; a strum still rolling out finishes, each late note held as long as you held the pad. Touching a Q-Link without turning it changes nothing.
 
 ## Recording
 
@@ -154,7 +154,7 @@ Wren plays live, so record the instrument's track to keep chords you like. Wren'
 - **Two Wrens have a MIDI port each.** They are named in the order they load: `Wren MIDI Out`, then `Wren MIDI Out 2`. If you remove the first, the second takes the name `Wren MIDI Out` the next time the project is opened, so set its instrument track's **MIDI Input** to that.
 - **Octave +1 does little on House**, which already sits its chords high.
 - **Strum, humanize and the arp land on MPC's audio blocks,** a few milliseconds apart, rather than on the exact sample.
-- **Wren drops what looks like its own output coming back in**, to stop a loop feeding itself: a note arriving within 60 ms of Wren sending the same note at the same velocity. A real press that matches both is dropped too. With Full Level on every press has the same velocity, so of two pads struck almost together the second can go missing; turn Full Level off if that happens. With Wren's own track set to take its own port on a Live III, each pad still played its chord once and stopped.
+- **Wren drops what looks like its own output coming back in**, to stop a loop feeding itself: a note arriving within 60 ms of Wren sending the same note at the same velocity. A real press that matches both is dropped too. Wren never sends a note louder than 126, so a press at 127, which is every press with Full Level on, is never taken for one of its own. With Wren's own track set to take its own port on a Live III, each pad still played its chord once and stopped.
 - **Pads are read from Pad Perform's Notes layout**, in one of Wren's nine scales, and only after a Learn. Chromatic, chord and progression layouts are not read.
 - **A version's name can be wider than its pad.** A version that names notes out of the key can be, about one version in twelve at the starting dials. A name is also held to the 23 bytes of text MPC is given, so on the rare chord with four notes out of the key, the last one named can be left off.
 
