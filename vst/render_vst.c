@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #ifndef HOST_TEST
 #include <alsa/asoundlib.h>   /* types and macros only: the library itself is opened at run time */
 #include <dlfcn.h>
@@ -92,7 +93,7 @@ enum { effFlagsCanReplacing = 1 << 4, effFlagsIsSynth = 1 << 8 };
 #define PLUG_NAME "Wren"
 #define PLUG_VENDOR "Sample Found"
 #define PLUG_UID 0x5346526e /* 'SFRn' */
-#define PLUG_VERSION 10100  /* 1.1.0: major x 10000 + minor x 100 + patch */
+#define PLUG_VERSION 10101  /* 1.1.1: major x 10000 + minor x 100 + patch */
 
 #include "engine.h"
 #include "versions.h"
@@ -171,7 +172,7 @@ static const struct { const char *name; int zones, start; } ARP_DIAL[5] = {
 };
 
 /* ---- VERSIONS, since 0.7 (Worn PK's calls, 2026-12-15, from mockups/plugin-tiles/) -----------------
- * Found OS's Render versions (0.10.31, its CLAUDE.md "Render versions", settled 2026-12-08), on the plugin's page: hold
+ * Found OS's Render versions (0.10.31, settled 2026-12-08), on the plugin's page: hold
  * a Render pad and tap SUS, COLOR or FLIP, three touch cells in the header ("let's utilize the touch screen since
  * everything else is mapped to a Q-link or pad"; no Q-Link). Each tap steps the held pad to its next version in that
  * family while the chord keeps sounding, played again at the pad's own press velocity; let go and the pad keeps it.
@@ -184,7 +185,7 @@ static const struct { const char *name; int zones, start; } ARP_DIAL[5] = {
  *   - a new take on a row (its Rows dial) puts that row's four pads back as dealt; Genre, Size, Bass or Deviation deal
  *     every row anew and put every pad back. Never on a restore (a control's first value), since MPC restores the
  *     knobs in no guaranteed order and the versions are restored with them.
- * Claude's calls, open to Worn PK's review: Key, Scale (Learn), Octave, Voice-lead, Humanize, Strum and Direction keep
+ * Key, Scale (Learn), Octave, Voice-lead, Humanize, Strum and Direction keep
  * the versions, as Found OS keeps them across the project's key and scale; a note out of the key is named on the pad's
  * own label after a middot (Worn PK's "A7 · C#"), after the voicing's steps when it has some ("A7 +1 · C#"). With no
  * version set a pad is exactly what 0.6 dealt, so the parity with render.html still holds. */
@@ -249,7 +250,7 @@ static int zones_of(int i) {
  * play nothing. A press that is not the next note up starts the sweep again from that press, and eight
  * notes that do not fit say why. SINCE 0.6, NOTHING PLAYS UNTIL SOMETHING IS LEARNED: Key and Scale
  * read blank, and so do the pads and their bands (Worn PK's design, 2026-11-22; blank and silent rather
- * than an assumed C major is Claude's call on his "blank until Learn", open to review).
+ * than an assumed C major follows from "blank until Learn").
  *
  * A learned layout follows the banks, since 0.6, as the C major reading always did: a note's place in
  * its two-octave block above the root names the pad outright for A03 to A14, and every press of one of
@@ -344,6 +345,8 @@ typedef struct {
     float raw[NPARAMS];         /* the knob positions exactly as MPC last set them */
     char seen[NPARAMS];         /* a control has had its first value (the restore) */
     int zone[NPARAMS];
+    int end_was[P_VOICE0];      /* the zone a dial's first value of exactly 0 or 1 replaced, + 1; 0 = none (see setParameter) */
+    int64_t end_at[P_VOICE0];   /* and when, in ms */
     int cls[16];
     char name[16][32];
     char rownum[4][32];         /* each page row's progression as numerals, the Rows dials' text */
@@ -408,13 +411,16 @@ static int map_root(int m) { return (m & 0xff) - 1; }
 static int map_scale(int m) { return m >> 8; }
 
 /* ---- diagnostics ------------------------------------------------------------------------------ */
+#define LOG_PATH "/tmp/render-vst.log"
+#define LOG_MAX (1024 * 1024)   /* since 1.1.1; every pad press writes a few lines */
 static void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void logf_(const char *fmt, ...) {
 #ifdef HOST_TEST
     (void)fmt;
 #else
     static FILE *g_log;
-    if (!g_log) g_log = fopen("/tmp/render-vst.log", "a");
+    if (!g_log) g_log = fopen(LOG_PATH, "a");
+    if (g_log && ftell(g_log) > LOG_MAX) { if (ftruncate(fileno(g_log), 0)) { } fseek(g_log, 0, SEEK_END); }   /* full: start over */
     if (!g_log) return;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -876,8 +882,21 @@ __attribute__((visibility("default"))) void rn_test_versions(AEffect *e, const u
  * is that touch and is ignored, with the real value sent back so MPC does not save the false one.
  * A control's first value after creation is MPC restoring the project and is always taken.
  *
+ * MPC writes only the values that differ from a new instance's, then sets parameter 0 to its far end and back (read from
+ * a log, MPC OS 3.11.0). So a dial saved at its starting place gets no value from the project, and its first is that
+ * false end, or a Q-Link touch's. Until 1.1.0 the return from it counted as a turn and cleared the pads' versions and
+ * voicings. Since 1.1.1 a dial remembers the zone a first value of exactly 0 or 1 replaced, and going back to that zone
+ * within END_MS is no turn.
+ *
  * The class parameters are the plugin's to set. MPC will send them back on a restore, and could
  * send them from its own parameter list; either way the plugin's value stands and is re-sent. */
+#define END_MS 1000
+static int64_t ms_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
 static int touch_spike(float n, float current) {
@@ -907,6 +926,7 @@ static void setParameter(AEffect *e, int32_t i, float n) {
         return;
     }
     if (g->nlog < 3000) { g->nlog++; logf_("param %d %.6f%s", i, n, first ? " (restore)" : ""); }
+    int end = first && touch_spike(n, g->raw[i]);   /* a false end, or a project's own 0 or 1 */
     g->raw[i] = n;
     /* Learn: on listens for pads 1 to 8. A project never comes back listening, so a restore of on is
      * put back to off. */
@@ -958,6 +978,11 @@ static void setParameter(AEffect *e, int32_t i, float n) {
         return;
     }
     int z = i >= P_VOICE0 ? (int)lroundf(n * 2 * VOICE_RANGE) : zone_of(n, zones_of(i));
+    if (i < P_VOICE0) {
+        if (g->end_was[i] == z + 1 && ms_now() - g->end_at[i] < END_MS) first = 1;   /* back from a false end: no turn */
+        if (end) { g->end_was[i] = g->zone[i] + 1; g->end_at[i] = ms_now(); }
+        else if (z != g->zone[i]) g->end_was[i] = 0;   /* the same end sent twice is still one false end */
+    }
     if (z == g->zone[i]) { g->need_display = 1; return; }
     g->zone[i] = z;
     /* The web's genre picker sets the chord size and the bass to the genre's own, which is how it

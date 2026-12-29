@@ -57,6 +57,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 
 typedef struct AEffect AEffect;
 typedef intptr_t (*audioMasterCallback)(AEffect *, int32_t, int32_t, intptr_t, void *, float);
@@ -102,7 +103,7 @@ static int fails;
 static struct { int index; float value; } g_auto[4096];
 static int g_nauto;
 /* MPC's own copy of one instance's values, which is what a project saves: what MPC last set, or what the plugin last
- * reported through audioMasterAutomate (Generate's CLAUDE.md: MPC kept a touch's ignored 0.0 and saved it). */
+ * reported through audioMasterAutomate (MPC kept a touch's ignored 0.0 and saved it). */
 static AEffect *g_watch;
 static float g_mpc[128];
 /* The host's clock, for the arp: NULL-like (0) until a test turns it on, as a host that keeps no time answers. */
@@ -784,6 +785,103 @@ static void versions_first_tap(void) {
         blocks(f, 40);
         f->dispatcher(f, effClose, 0, 0, NULL, 0);
     }
+}
+
+/* Since 1.1.1: a project reopened as MPC OS 3.11.0 does it (its log, read from an MPC One+ on 2026-12-29). MPC writes only
+ * the values that differ from a new instance's, by index, then sets parameter 0 to its far end and back. A dial at its
+ * starting place gets no value from the project, so its first is a false end: until 1.1.0 the way back cleared pads. */
+static AEffect *reopen_diff(const float *saved, int nudge) {
+    AEffect *f = entry(master);
+    f->dispatcher(f, effSetSampleRate, 0, 0, NULL, 44100.0f);
+    for (int i = 0; i < NPARAMS; i++)
+        if ((i < P_CLASS0 || (i >= P_LEARN && i < P_CELL0) || i >= P_CELL0 + 3) && saved[i] != f->getParameter(f, i)) f->setParameter(f, i, saved[i]);
+    if (nudge) {
+        float v = f->getParameter(f, 0);
+        f->setParameter(f, 0, v < 0.5f ? 1.0f : 0.0f);
+        f->setParameter(f, 0, v);
+    }
+    blocks(f, 2);
+    return f;
+}
+static int kept_all(AEffect *f, const float *saved, char names[16][32]) {
+    int ok = 1;
+    for (int i = 0; i < NPARAMS; i++)
+        if (i < P_CLASS0 || i == P_MAPROOT || i == P_MAPSCALE || (i >= P_VER0 && i < P_FAM0) || i >= P_CELL0 + 3)
+            ok &= fabsf(f->getParameter(f, i) - saved[i]) < 1e-6f;
+    for (int p = 0; p < 16; p++) ok &= !strcmp(display(f, P_VOICE0 + p), names[p]);
+    return ok;
+}
+static void reopened_as_mpc_does(void) {
+    for (int moved = 0; moved < 256; moved++) {   /* any mix of the first eight dials moved, the rest where they start */
+        AEffect *f = entry(master);
+        f->dispatcher(f, effSetSampleRate, 0, 0, NULL, 44100.0f);
+        blocks(f, 2);
+        learn(f, 48, 0);
+        for (int i = 0; i < 8; i++) if (moved >> i & 1) { f->setParameter(f, i, 0.3f); f->setParameter(f, i, i < 4 ? 0.63f : 0.9f); }
+        for (int p = 0; p < 16; p++) { f->setParameter(f, P_VER0 + p, zone_mid(1 + p % 12, VER_CODES)); f->setParameter(f, P_VOICE0 + p, voicing(1 + p % 3)); }
+        blocks(f, 2);
+        float saved[NPARAMS];
+        char names[16][32];
+        for (int i = 0; i < NPARAMS; i++) saved[i] = f->getParameter(f, i);
+        for (int p = 0; p < 16; p++) snprintf(names[p], sizeof names[p], "%s", display(f, P_VOICE0 + p));
+        f->dispatcher(f, effClose, 0, 0, NULL, 0);
+        AEffect *g = reopen_diff(saved, 1);
+        CHECK(kept_all(g, saved, names), "reopened as MPC does, dials moved %02x: something was lost", moved);
+        g->dispatcher(g, effClose, 0, 0, NULL, 0);
+        if (moved & 1 && moved != 255) continue;
+        for (int i = 0; i < P_VOICE0; i++) for (int to = 0; to < 2; to++) {   /* a Q-Link's touch, the dial's first value or not */
+            AEffect *h = reopen_diff(saved, 0);
+            float v = h->getParameter(h, i);
+            h->setParameter(h, i, to);
+            h->setParameter(h, i, v);
+            block(h);
+            CHECK(kept_all(h, saved, names), "dials moved %02x, control %d touched at %d after reopening: something was lost", moved, i, to);
+            h->dispatcher(h, effClose, 0, 0, NULL, 0);
+        }
+    }
+    /* A touch, then a turn: inside the same zone nothing goes, into another the row does, as any real turn. */
+    float start[NPARAMS];
+    AEffect *f = entry(master);
+    for (int i = 0; i < NPARAMS; i++) start[i] = f->getParameter(f, i);
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
+    for (int p = 0; p < 16; p++) { start[P_VER0 + p] = zone_mid(1 + p % 12, VER_CODES); start[P_VOICE0 + p] = voicing(1 + p % 3); }
+    f = reopen_diff(start, 0);
+    f->setParameter(f, P_ROW0, 1.0f);
+    f->setParameter(f, P_ROW0, 0.035f);
+    CHECK(code_of(f, 12) == 1 && f->getParameter(f, P_VOICE0 + 12) == voicing(1), "a touch and a click inside the first take cleared the row");
+    f->setParameter(f, P_ROW0, 0.08f);
+    CHECK(code_of(f, 12) == 0 && f->getParameter(f, P_VOICE0 + 12) == 0.5f && code_of(f, 11) == 12, "a real turn after a touch did not clear its row, or cleared another");
+    f->setParameter(f, P_ROW0 + 1, 1.0f);
+    f->setParameter(f, P_ROW0 + 1, 0.08f);
+    CHECK(code_of(f, 8) == 0 && code_of(f, 7) == 8, "a touch and a turn to another take did not clear its row, or cleared another");
+    /* The same end twice is one false end. A turn elsewhere ends the memory of it: going back to the start is then a turn. */
+    f->setParameter(f, P_ROW0 + 2, 1.0f);
+    f->setParameter(f, P_ROW0 + 2, 1.0f);
+    f->setParameter(f, P_ROW0 + 2, start[P_ROW0 + 2]);
+    CHECK(code_of(f, 7) == 8, "an end sent twice cleared its row");
+    f->setParameter(f, P_ROW0 + 3, 1.0f);
+    f->setParameter(f, P_ROW0 + 3, 0.5f);
+    f->setParameter(f, P_VER0, zone_mid(1, VER_CODES));
+    f->setParameter(f, P_ROW0 + 3, start[P_ROW0 + 3]);
+    CHECK(code_of(f, 0) == 0, "a turn back to the start, after a false end and a turn away, did not clear its row");
+    f->setParameter(f, P_VER0, zone_mid(1, VER_CODES));
+    /* A touch on Size or Bass doesn't count as setting it by hand: Genre still moves both. */
+    {
+        AEffect *g = reopen_diff(start, 0);
+        for (int i = P_SIZE; i <= P_BASS; i += P_BASS - P_SIZE) { float v = g->getParameter(g, i); g->setParameter(g, i, 1.0f); g->setParameter(g, i, v); }
+        int moved = 0;
+        for (int z = 0; z < 7; z++) { float a = g->getParameter(g, P_SIZE), b = g->getParameter(g, P_BASS); g->setParameter(g, P_GENRE, zone_mid(z, 7)); moved |= (a != g->getParameter(g, P_SIZE)) | (b != g->getParameter(g, P_BASS)) << 1; }
+        CHECK(moved == 3, "after a touch on Size and Bass, Genre moved only %d of them (bits)", moved);
+        g->dispatcher(g, effClose, 0, 0, NULL, 0);
+    }
+    /* A project's own 1.0 stays, and a later move back to the start is a real one. */
+    f->setParameter(f, P_GENRE, 1.0f);
+    CHECK(f->getParameter(f, P_GENRE) == 1.0f && code_of(f, 0) == 1, "a restored 1.0 was not kept, or cleared the pads");
+    struct timespec wait = {1, 100000000};
+    nanosleep(&wait, NULL);
+    f->setParameter(f, P_GENRE, 0.5f);
+    CHECK(code_of(f, 0) == 0, "Genre moved from a restored 1.0 back to its start kept the old versions");
+    f->dispatcher(f, effClose, 0, 0, NULL, 0);
 }
 
 /* What puts versions back, and what does not: a row's new take puts its own four back; Genre, Size, Bass and Deviation
@@ -2229,6 +2327,7 @@ int main(int argc, char **argv) {
     voicing_heard_while_held();
     versions_first_tap();
     versions_resets();
+    reopened_as_mpc_does();
     versions_saved();
     versions_every_chord();
     arp_all();

@@ -9,31 +9,44 @@ It runs on a stock MPC with MPC OS 3.10.1 or later: switch on two preferences an
 ## Before you start
 
 - **Not affiliated with, endorsed by or supported by Akai Professional, inMusic or Steinberg.** MPC is a trademark of inMusic Brands. VST is a trademark of Steinberg Media Technologies GmbH.
+- **Plugins run inside the MPC's own software, so a plugin that crashes takes the MPC with it.** Save your project before you try one.
 - **A firmware update may stop it working**, and nothing here can promise otherwise.
 - It comes as is, with no warranty, as the license says.
 
 ## What it needs
 
-- **An MPC on MPC OS 3.10.1 or later.** Tested on an MPC Live III on MPC OS 3.11.0, which takes the 64-bit build, installed on its internal drive. The folder also holds a 32-bit build for the older models, which has not been tried on 3.10.1 or later. The MPC Sample loads effects only, so Wren does not run on it.
+- **An MPC on MPC OS 3.10.1 or later.** Wren 1.1.1 was tested on an MPC Live III on MPC OS 3.11.0, which takes the 64-bit build. The 32-bit build is in the same folder, for the MPC One, One+, Live, Live II, X, Key and Force. The version before, 1.1.0, ran on an MPC One+ on 3.11.0, and 1.1.1 hasn't been tried there yet. No other model has been tried. The MPC Sample loads effects only, so Wren does not run on it.
 - An instrument for Wren to play: a keygroup program, or a plugin instrument, on a track of its own.
 
 ## Install
 
 1. From the [Releases](https://github.com/samplefound/wren-mpc3/releases) page, download `Wren-<version>-mpc-sdk.zip` and unzip it. It holds one folder, `Sample Found - VST - Wren`. To check the download first, put the `.sha256` file beside it and run `shasum -a 256 -c Wren-<version>-mpc-sdk.zip.sha256`.
 2. On the MPC, **Preferences > Enhancements (Beta):** turn on **Enable Enhancements** and **External Plugin Support**.
-3. Copy the whole folder into a folder named `VST2 Plugins` at the root of one of the MPC's drives. It was tested on the Live III's internal drive (`/nvme/VST2 Plugins`), copied over SSH with Akai's developer mode. Akai says a USB stick or SD card works too, which is untried here.
+3. Copy the whole folder into a folder named `VST2 Plugins` at the top of one of the MPC's drives. Two ways to do that:
+   - **A USB stick or SD card:** on a computer, make a folder named `VST2 Plugins` at the top of it and copy Wren's folder in. Put it in the MPC and leave it in, since the MPC loads Wren from there. On an MPC One+, Wren 1.1.0 was tested from a USB stick formatted as FAT32, with the files copied to it over the network, and it loaded again after the One+ was switched off and on. Copying them on from a computer and using an SD card haven't been confirmed here. If Wren isn't listed or won't load, try the internal drive. Akai's guide says the MPC's own file browser can copy the folder across, which is untried here too.
+   - **Over the network, the way Wren was tested on the Live III:** this needs some experience with SSH, so use a stick or card if you have none. Turn on Akai's developer mode ([Akai's guide](https://github.com/inmusic-software/mpc-plugin-builder-sdk/blob/main/docs/install-and-test.md) says how) and copy the folder to `/nvme/VST2 Plugins`, the internal drive of a Live III. Developer mode lets anyone on the same network into the MPC with no password, so use a network you trust and turn it off afterward.
 4. Save your project and restart the MPC. New plugins are listed only after a restart, in the plugin browser under **External Plugins**.
-
-**To update,** replace the folder with the new one and restart the MPC. **To remove Wren,** delete the folder and restart.
 
 **If the MPC software crashes,** MPC OS 3.11 switches enhancements off. Turn **Enable Enhancements** and **External Plugin Support** back on before opening a project that uses Wren.
 
-If you turn on developer mode to copy files over SSH, it gives root with no password, so keep the MPC on a network you trust and turn it off afterward.
+## Updating and removing
+
+If you reopened a project in 1.1.0 and pads 13 to 16 lost their changes, don't save over it. Close it without saving, update, then open it again.
+
+**To update:**
+
+1. **Save your project.** The next steps close it, and anything unsaved is lost.
+2. **If Wren is on a USB stick or SD card,** turn the MPC off and take the stick or card out. On a computer, delete the old `Sample Found - VST - Wren` folder from `VST2 Plugins` and copy the new one in. Put it back and turn the MPC on. If Wren isn't listed then, see step 3 of Install.
+3. **If Wren is on the internal drive,** open a new, empty project so the MPC isn't using Wren. Delete the old folder, copy the new one in, and restart the MPC. Don't copy over the old folder while a project with Wren in it is open, since that could crash the MPC's software.
+
+To keep the old version, move its folder somewhere outside `VST2 Plugins` instead of deleting it.
+
+**To remove Wren,** first record any chords you want to keep, in every project that uses Wren, since they can't play once the folder is gone. Then follow the steps above without copying a new folder in. What the MPC shows when it opens a project that used Wren hasn't been tested. Save that project under a second name first, and don't save over the original while Wren is missing.
 
 ## Setting it up in a project
 
-1. **Menu > Preferences > MIDI / Sync:** turn **Track** on for **Wren MIDI Out**. It only appears once Wren is on a track.
-2. Put **Wren** on a track of its own. Leave its **MIDI Input** off **Wren MIDI Out**, so it never hears itself, and leave its **MIDI Send** empty: Wren reaches the instrument through its port, and a MIDI Send would also hand the instrument the single note each pad sends.
+1. Put **Wren** on a track of its own. Leave its **MIDI Input** off **Wren MIDI Out**, so it never hears itself, and leave its **MIDI Send** empty: Wren reaches the instrument through its port, and a MIDI Send would also hand the instrument the single note each pad sends.
+2. **Menu > Preferences > MIDI / Sync:** turn **Track** on for **Wren MIDI Out**. It only appears once Wren is on a track.
 3. On the instrument's track, set **MIDI Input** to **Wren MIDI Out** and **Monitor** to **In**.
 4. Set **Pad Perform** to your song's key and scale (the Pad Perform icon in the Track section of Main). Leave its type on Notes.
 5. Select Wren's track, tap **Learn**, and play pads 1 to 8 (the bottom row left to right, then the row above it) (see below). Until then the pads are blank and play nothing.
@@ -94,10 +107,10 @@ The page has a second tab, **Arp**, with the same pads and rows. The arp is off 
 | Rate | 1/4 to 1/64, each also as a triplet |
 | Octaves | 1 to 4: the pattern climbs through copies of the chord an octave apart |
 | Gate | 5% to 100% of a step: how long each note is held |
-| Hold | A button: the chord keeps playing after you let go. Press another pad and that chord takes over; tap Hold again to stop |
+| Hold | A button: the chord keeps playing after you let go. Press another pad and that chord takes over. The MPC's Stop doesn't end it; tap Hold again to stop |
 
 - **While the sequence plays, the arp keeps to its grid.** Stopped, it starts with the pad you press and runs at the project's tempo.
-- **Several pads held** give the arp all their notes.
+- **Several pads held** give the arp all their notes, up to 16 different ones.
 - **SUS, COLOR, FLIP and a new voicing** change what the arp plays while it runs.
 - **The four knobs are on Q-Link bank 2 while the Arp tab is up,** and the rows stay on bank 1. Hold is touch only.
 - **Turn on the MPC's Timing Correct to record the arp on the grid.** The MPC applies it to Wren's notes as it records them, so the take lands on the grid.
@@ -109,7 +122,7 @@ The first tab, in the same look as Frank × MPC, on four Q-Link banks. The Arp t
 | Control | Q-Link bank | What it does |
 |---|---|---|
 | Rows | 1 | One dial per row of pads, beside it. With all four at their first position, the grid is exactly one press of New chords on the web app; turning a dial steps its row through the next different progressions the web app makes, 20 positions. A narrow setting has only a few, and past the last they come round again |
-| Genre | 2 | Ambient, Gospel, House, Lo-fi / Boom Bap, Neo-Soul / R&B, Pop / Rock, Trap. Each has its own progressions, chord vocabulary and voicing, and sets Size and Bass to its own until you set either yourself |
+| Genre | 2 | Ambient, Gospel, House, Lo-fi / Boom Bap, Neo-Soul / R&B, Pop / Rock, Trap. Each has its own progressions, chord vocabulary and voicing, and sets Size and Bass to its own until you set either yourself. A project you open again keeps its Size and Bass, but the next turn of Genre moves both, even if you had set them yourself |
 | Size | 2 | Triad, 7th or 9th |
 | Deviation | 2 | Tight, Balanced or Loose: how far the chords stray from the genre's signature shapes |
 | Bass | 2 | Off, Root, or Chord tone, which makes slash chords |
@@ -123,7 +136,7 @@ The first tab, in the same look as Frank × MPC, on four Q-Link banks. The Arp t
 | Octave | 4 | -1, 0 or +1: gets you in the ballpark, and a pad's voicing does the rest |
 | SUS, COLOR, FLIP | | Touch only, in the header: hold a pad and tap one to step that pad through other versions of its chord (see Versions) |
 
-Every setting, pad voicings and versions included, is a plugin parameter, which MPC saves with the project. On a Live III, a saved project reopened with its learned layout, dials, voicings and versions as they were. It sends on MIDI channel 1, at the velocity you hit the pad. Letting go stops the chord, and the arp too unless Hold is on; a strum still rolling out finishes, each late note held as long as you held the pad. Touching a Q-Link without turning it changes nothing.
+Every setting, pad voicings and versions included, is a plugin parameter, which MPC saves with the project. In 1.1.0, a project saved with the top row's dial at its starting place lost the voicings and versions on pads 13 to 16 when it reopened. It sends on MIDI channel 1, at the velocity you hit the pad. Letting go stops the chord, and the arp too unless Hold is on; a strum still rolling out finishes, each late note held as long as you held the pad. Touching a Q-Link without turning it changes nothing.
 
 ## Recording
 
@@ -137,10 +150,11 @@ Wren plays live, so record the instrument's track to keep chords you like. Wren'
 
 ## Limits
 
-- **Its MIDI port is not an official Akai route.** MPC OS discards the MIDI a plugin sends the usual way, so Wren opens a port of its own. That port has worked on a stock MPC Live III on MPC OS 3.10.1 and 3.11, and a later update could close it.
+- **Its MIDI port is not an official Akai route.** MPC OS discards the MIDI a plugin sends the usual way, so Wren opens a port of its own. That port has worked on a stock MPC Live III on MPC OS 3.10.1 and 3.11 and a stock One+ on 3.11, and a later update could close it.
+- **Two Wrens have a MIDI port each.** They are named in the order they load: `Wren MIDI Out`, then `Wren MIDI Out 2`. If you remove the first, the second takes the name `Wren MIDI Out` the next time the project is opened, so set its instrument track's **MIDI Input** to that.
 - **Octave +1 does little on House**, which already sits its chords high.
 - **Strum, humanize and the arp land on MPC's audio blocks,** a few milliseconds apart, rather than on the exact sample.
-- **Wren drops what looks like its own output coming back in**, to stop a loop feeding itself: a note arriving within 60 ms of Wren sending the same note at the same velocity. A real press that matches both by chance is dropped too. With Wren's own track set to take its own port on a Live III, each pad still played its chord once and stopped.
+- **Wren drops what looks like its own output coming back in**, to stop a loop feeding itself: a note arriving within 60 ms of Wren sending the same note at the same velocity. A real press that matches both is dropped too. With Full Level on every press has the same velocity, so of two pads struck almost together the second can go missing; turn Full Level off if that happens. With Wren's own track set to take its own port on a Live III, each pad still played its chord once and stopped.
 - **Pads are read from Pad Perform's Notes layout**, in one of Wren's nine scales, and only after a Learn. Chromatic, chord and progression layouts are not read.
 - **A version's name can be wider than its pad.** A version that names notes out of the key can be, about one version in twelve at the starting dials. A name is also held to the 23 bytes of text MPC is given, so on the rare chord with four notes out of the key, the last one named can be left off.
 

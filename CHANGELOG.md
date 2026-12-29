@@ -2,6 +2,13 @@
 
 What changed in each version of Wren for MPC, newest first. It was Render until 0.8. The versions before 0.2 were test builds: they played chords captured from the web app rather than making their own.
 
+## 1.1.1 (2026-12-29)
+
+- **Pads keep their SUS, COLOR, FLIP and voicing changes when a project reopens.** Before, a project saved with the top row's dial where it starts lost the changes on pads 13 to 16.
+- **Touching a Q-Link on a dial you haven't moved no longer clears pads.** On a row's dial it could clear that row, and on Genre, Size, Bass or Deviation every pad's SUS, COLOR and FLIP. A touch on Genre could also move Size and Bass.
+- **Wren's log file stops growing at 1 MB** and starts over.
+- **Projects saved on 1.0 and 1.1 open unchanged.** A project that already lost its changes and was saved again can't get them back.
+
 ## 1.1.0 (2026-12-28)
 
 - **An arp, on a second tab.** 25 patterns, ten rates from 1/4 to 1/64 triplet, 1 to 4 octaves, a gate, and Hold, the same as Wren's on the OP-1 Field. It is off until you pick a pattern. With the MPC's Timing Correct on, a recorded arp lands on the grid.
