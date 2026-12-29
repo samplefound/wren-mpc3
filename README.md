@@ -1,4 +1,4 @@
-# Wren for MPC
+# Wren × MPC
 
 Finds a voice for every chord.
 
@@ -104,7 +104,7 @@ The page has a second tab, **Arp**, with the same pads and rows. The arp is off 
 
 ## The controls
 
-The first tab, in the same look as Frank for MPC, on four Q-Link banks. The Arp tab's are under The arp, above.
+The first tab, in the same look as Frank × MPC, on four Q-Link banks. The Arp tab's are under The arp, above.
 
 | Control | Q-Link bank | What it does |
 |---|---|---|
