@@ -14,7 +14,7 @@ It runs on a stock MPC with MPC OS 3.10.1 or later: switch on two preferences an
 
 ## What it needs
 
-- **An MPC on MPC OS 3.10.1 or later.** Tested on an MPC Live III on MPC OS 3.11.0, which takes the 64-bit build, installed on its internal drive. The folder also holds a 32-bit build for the older models, which has not been tried on 3.10.1 or later.
+- **An MPC on MPC OS 3.10.1 or later.** Tested on an MPC Live III on MPC OS 3.11.0, which takes the 64-bit build, installed on its internal drive. The folder also holds a 32-bit build for the older models, which has not been tried on 3.10.1 or later. The MPC Sample loads effects only, so Wren does not run on it.
 - An instrument for Wren to play: a keygroup program, or a plugin instrument, on a track of its own.
 
 ## Install
