@@ -48,7 +48,7 @@ To keep the old version, move its folder somewhere outside `VST2 Plugins` instea
 1. Put **Wren** on a track of its own. Leave its **MIDI Input** off **Wren MIDI Out**, so it never hears itself, and leave its **MIDI Send** empty: Wren reaches the instrument through its port, and a MIDI Send would also hand the instrument the single note each pad sends.
 2. **Menu > Preferences > MIDI / Sync:** turn **Track** on for **Wren MIDI Out**. It only appears once Wren is on a track.
 3. On the instrument's track, set **MIDI Input** to **Wren MIDI Out** and **Monitor** to **In**.
-4. Set **Pad Perform** to your song's key and scale (the Pad Perform icon in the Track section of Main). Leave its type on Notes.
+4. Set **Pad Perform** to your song's key and scale (the Pad Perform icon in the Track section of Main), and its type to **Notes**. A new project can open on Chromatic, which Wren doesn't read.
 5. Select Wren's track, tap **Learn**, and play pads 1 to 8 (the bottom row left to right, then the row above it) (see below). Until then the pads are blank and play nothing.
 6. Play the pads. Each plays the chord its pad shows on screen.
 
@@ -56,14 +56,14 @@ To keep the old version, move its folder somewhere outside `VST2 Plugins` instea
 
 A pad sends a note, and which note depends on MPC's **Pad Perform**, one setting for the whole project. A plugin cannot read it, so Wren has to be told, and **Learn** is how. Until something is learned, the pads are blank and play nothing, and Key, Scale and Bank read blank.
 
-1. Set Pad Perform to your key and scale first.
+1. Set Pad Perform to your key and scale first, with its type on Notes. On Chromatic, Learn answers `Again from pad 1` after the eighth pad, however often you try.
 2. Tap **Learn** (bottom right, under Key). It turns white and reads **Learning**, and the line under it reads `Play pads 1-8`.
 3. Play pads 1 to 8 (the bottom row left to right, then the row above it). They play nothing while Wren listens, and the line counts them.
 4. On the eighth, Learn goes back to an outline with `Learned` under it, **Key** and **Scale** show the key and scale Wren now plays in, **Bank** shows pad 1's note (`Pad 1: G#2`), and every pad plays its own chord. The layout is saved with the project.
 
 **Start at pad 1.** Any eight pads in a row climb a scale, so a sweep from pad 2 is read as a different key one pad over, and Key and Scale are where that shows. A press lower than the one before starts the count again. If the eight do not fit, the line says why: `Unknown scale` for a scale Wren does not have (it has Major, Natural minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian, Harmonic minor and Melodic minor), `Again from pad 1` for anything else.
 
-**Wren follows the pad banks.** Each bank starts on the root two octaves above the last; play any pad but the four corners (pads 1, 2, 15 and 16, whose notes are the next bank's first two) and Wren reads from that bank, and Bank shows pad 1's note there. A project that reopens on another bank follows the same way. **Learn again after changing Pad Perform's key, scale or octave.** Its octave buttons move every pad one octave, which Wren cannot tell from a different pad.
+**Wren follows the pad banks.** Each bank starts on the root two octaves above the last; play any pad but the four corners (pads 1, 2, 15 and 16, whose notes are the next bank's first two) and Wren reads from that bank, and Bank shows pad 1's note there. A project that reopens on another bank follows the same way. **Learn again after changing Pad Perform's key, scale or octave.** Its octave buttons move every pad one octave, which Wren cannot tell from a different pad. Keep Pad Perform's type on Notes, since on Chromatic a Wren that has learned plays the wrong chords or nothing.
 
 A note outside the layout, such as a black key in a major key, plays nothing.
 
