@@ -2,6 +2,8 @@
 
 Finds a voice for every chord.
 
+![Wren's page: sixteen pads, each with a bird on a wire over its chord's name, a dial beside each row, knobs for the chords and how they play, and Learn with the key it read](https://raw.githubusercontent.com/samplefound/wren-mpc3/main/docs/page.png)
+
 Sample Found's [Wren](https://samplefound.com/wren) chord generator, running inside an MPC as a plugin. Its sixteen pads hold four chord progressions, one to a row, and pressing a pad on Wren's track plays that pad's chord on any keygroup or plugin instrument on the MPC. The chords come from the web app's own engine, ported to C and checked against the web app chord for chord: seven genres, nine scales, triads to ninths, slash-chord basses and voice-leading. An arp on the page's second tab plays a chord's notes in turn. Wren makes no sound itself. It plays whatever instrument you point it at, with a strum and a humanize of its own.
 
 It runs on a stock MPC with MPC OS 3.10.1 or later: switch on two preferences and copy one folder.

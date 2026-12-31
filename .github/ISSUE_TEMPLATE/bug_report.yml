@@ -25,7 +25,7 @@ body:
     attributes:
       label: Wren version
       description: The version in the release zip's name, or the commit if you built it yourself.
-      placeholder: "1.0.0"
+      placeholder: "1.1.2"
     validations:
       required: true
   - type: textarea
