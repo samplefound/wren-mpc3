@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://schema.ifw-wg.org/info/v1.json
+schema: https://schema.ifw-wg.org/info/v1.json
+id: ent_1CQ9EPCNWYB6YK23EVXTC8WAQG
+name: Wren × MPC
+kind: firmware
+firmware_type: user-plugin
+summary: Chord generator plug-in for standalone MPCs. Sixteen pads hold four chord progressions and play them on any keygroup or plug-in instrument, with other versions of each chord, voicing, strum and an arp.
+description: |
+  It has seven genres, nine scales, and chords from triads to ninths with slash basses and voice leading. The arp has 25 patterns. It makes no sound itself. The notes go through its own MIDI port to an instrument track. Nothing plays until Learn has read the key and scale from the pads.
+
+  It installs by copying one folder to a drive, with nothing flashed. A plug-in that crashes takes the MPC's software with it, so save your project first. The MIDI port isn't an official Akai route, so an MPC update could stop it working.
+
+  Version 1.1.2 was tested on an MPC Live III, and 1.1.0 on an MPC One+. No other model has been tried. It doesn't run on the MPC Sample.
+
+  Not affiliated with Akai Professional, inMusic or Steinberg.
+authors:
+  - name: Sample Found
+    url: https://github.com/samplefound
+license: LicenseRef-PolyForm-Shield-1.0.0
+license_notes: PolyForm Shield 1.0.0 allows any use, music you sell included, except providing a product that competes with it. The fonts are under the SIL OFL 1.1. The Sample Found name and marks are not covered.
+source_status: open
+hosts:
+  - device: akai-mpc-live-iii
+    tested:
+      - { version: "1.1.2", result: works, on: hardware }
+  - device: akai-mpc-one-plus
+    tested:
+      - { version: "1.1.0", result: works, on: hardware }
+  - akai-mpc-live
+  - akai-mpc-live-ii
+  - akai-mpc-one
+  - akai-mpc-x
+  - akai-mpc-key-37
+  - akai-mpc-key-61
+  - akai-force
+features: [generative, chord-mode, scales, arpeggiator, midi]
+tags: [chords, plug-in, vst2]
+install:
+  mechanism: [other]
+artifacts:
+  - name: Plug-in folder
+    release_asset: "Wren-*-mpc-sdk.zip"
+    format: other
+    requires_stock: ">=3.10.1"
+    notes: Copy the folder into VST2 Plugins at the top of one of the MPC's drives, turn on Enable Enhancements and External Plugin Support, then restart.
+media:
+  - type: image
+    file: docs/listing.png
+    alt: Twelve small birds in blue, purple, red and orange stand on three wires, four to a wire.
+homepage: https://samplefound.com/wren#mpc
+links:
+  manual: https://samplefound.com/wren#mpc
+  changelog: CHANGELOG.md
+  issues: https://github.com/samplefound/wren-mpc3/issues
+x-altstrument:
+  schema: https://altstrument.org/schema/x-altstrument/v1.json
+  maturity: stable

@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Wren for MPC does not work the way the README says it should.
+description: Something in Wren × MPC does not work the way the README says it should.
 labels: ["bug"]
 body:
   - type: markdown

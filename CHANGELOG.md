@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in each version of Wren for MPC, newest first. It was Render until 0.8. The versions before 0.2 were test builds: they played chords captured from the web app rather than making their own.
+What changed in each version of Wren × MPC, newest first. It was Render until 0.8. The versions before 0.2 were test builds: they played chords captured from the web app rather than making their own.
 
 ## 1.1.2 (2026-12-29)
 
